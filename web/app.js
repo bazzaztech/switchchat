@@ -47,8 +47,8 @@ function activeThread() {
   return state.threads.find((t) => t.id === state.activeId) || null;
 }
 
-function newSession() {
-  const t = {
+function newThread() {
+  return {
     id: crypto.randomUUID(),
     title: "New chat",
     engine: null,
@@ -56,6 +56,24 @@ function newSession() {
     createdAt: Date.now(),
     messages: [],
   };
+}
+
+/// The active session, created on the spot if there isn't one. Selection
+/// and send both call this — a fresh browser can pick a model before it
+/// has ever had a conversation.
+function ensureSession() {
+  const existing = activeThread();
+  if (existing) return existing;
+  const t = newThread();
+  state.threads.unshift(t);
+  state.activeId = t.id;
+  persistThreads();
+  persistActive();
+  return t;
+}
+
+function newSession() {
+  const t = newThread();
   state.threads.unshift(t);
   state.activeId = t.id;
   persistThreads();
@@ -211,8 +229,8 @@ const $send = document.getElementById("send");
 
 function send() {
   const text = $input.value.trim();
-  const t = activeThread();
-  if (!text || !t) return;
+  if (!text) return;
+  const t = ensureSession(); // typing from a cold browser just works
 
   t.messages.push({ role: "user", content: text, ts: Date.now() });
   if (t.title === "New chat") {
@@ -352,9 +370,6 @@ function pickerPanel() {
     panel.append(refreshRow());
     return panel;
   }
-  if (!activeThread()) {
-    panel.append(panelNote("start a session to pick a model"));
-  }
 
   for (const e of catalog.engines) {
     const group = document.createElement("div");
@@ -391,7 +406,7 @@ function pickerPanel() {
         check.textContent = "✓";
         row.append(check);
       }
-      if (e.up && t) {
+      if (e.up) {
         row.onclick = () => selectModel(e.name, m.id);
       }
       group.append(row);
@@ -431,8 +446,7 @@ function refreshRow() {
 }
 
 function selectModel(engineName, modelId) {
-  const t = activeThread();
-  if (!t) return;
+  const t = ensureSession(); // picking works from a cold browser
   t.engine = engineName;
   t.model = modelId;
   persistThreads();
