@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `3.5 · settings drawer + switch-gate`
+**▶ Next up:** `4.3 · switchchat tui (ratatui cockpit)`
 
 ---
 
@@ -103,10 +103,11 @@
   - **deps:** 3.3
   - **✓ 2026-06-11** — mostly shipped under 3.1–3.3 (persistence, per-thread selection, stop-as-abort). Added: **regenerate** — `↻ regenerate` on the last assistant message; `send()` split into the input path + `dispatch(t)` (the stream half both land in); regenerate drops everything after the last user message and re-dispatches, behind the same send-gate. Engine-switch mid-thread works by construction (picker selection is per-thread; the whole history goes to the selected engine). Edit-last: deferred (nice-to-have).
 
-- [ ] **3.5 · settings drawer + switch-gate**
+- [x] **3.5 · settings drawer + switch-gate**
   - **Do:** params + reasoning-effort + system prompt + theme; the Splash swap-gate popup (design.md §4.3).
   - **Done when:** settings persist per thread; selecting a grey Splash model pops the gate; cancel reverts. (The gate's *backend* lands with 4.2; the popup + a stub ship here.)
   - **deps:** 3.4
+  - **✓ 2026-06-11** — gate **drives the real endpoint** (4.1/4.2 landed first — the stub caveat is obsolete): registry pick → popup (*"Switch SPLASH to X?"* / *"Start SPLASH with X?"* when down — registry rows are clickable even on stopped engines) → cancel reverts (selection never applied) / switch → `POST …/swap {key}` with a status bar counting elapsed seconds (*"switching… 12s"* → *"switched in 15s ✓"*), then the selection applies and the poll moves the dot. Send blocked mid-swap. Drawer: token, system prompt (prepended to history), temperature, max_tokens, reasoning-effort — all persisted, params ride every send. Settings are **global** (per-thread overrides: later refinement). Completes 4.2's done-when.
 
 ---
 
@@ -122,7 +123,7 @@
   - **Do:** `POST /api/engines/:name/{start,stop,restart,swap}` (token-gated); wire the swap-gate popup to it.
   - **Done when:** the web can start/stop/swap engines; the popup drives a real Splash swap (pi-sync stays in step).
   - **deps:** 4.1, 3.5
-  - **✓ 2026-06-11 (server)** — `POST /api/engines/:name/{start,stop,restart,swap,load,unload}`, controller **injected into the router** (`start_with`) so 5 endpoint tests run against a fake. Failed op → 502 with the controller's message (the popup will show it verbatim); swap key from `{key}` or the registry default. Live: gate/404s/double-404 passthrough + a **real stop→start round-trip that found two launchd bugs**: `bootstrap` only *loads* the job (RunAtLoad=false → nothing runs; must kickstart after), and bootstrap's domain-target is `gui/<uid>` — the service id lives in the plist path, not the domain. The 4.1 fake tests had asserted the *shape* of the wrong call. The popup completes the done-when with 3.5.
+  - **✓ 2026-06-11 (server)** — `POST /api/engines/:name/{start,stop,restart,swap,load,unload}`, controller **injected into the router** (`start_with`) so 5 endpoint tests run against a fake. Failed op → 502 with the controller's message (the popup will show it verbatim); swap key from `{key}` or the registry default. Live: gate/404s/double-404 passthrough + a **real stop→start round-trip that found two launchd bugs**: `bootstrap` only *loads* the job (RunAtLoad=false → nothing runs; must kickstart after), and bootstrap's domain-target is `gui/<uid>` — the service id lives in the plist path, not the domain. The 4.1 fake tests had asserted the *shape* of the wrong call. *(Popup wiring: 3.5 ✓ — done-when complete.)*
 
 - [ ] **4.3 · `switchchat tui` (ratatui cockpit)**
   - **Do:** the engine cockpit over the control module + engine status; replaces the Python TUI.
@@ -150,5 +151,5 @@
 | oMLX resident-model endpoint | 3.3+ ✓ — `GET /v1/models/status` (public `/v1/` namespace; `loaded`/`is_loading` per model). Found via oMLX's `/openapi.json` during the four-models hunt. Also: `POST /v1/models/{id}/load|unload` — the 4.1/4.5 load story |
 | llama.cpp `status.value` enum | 1.2 ✓ — `loaded` / `unloaded` |
 | token UX / loopback skip | 2.1 ✓ — gate open with no token file; the *browser* token UX (settings drawer, paste, remember) is 3.x |
-| reasoning-effort placement | 3.5 |
+| reasoning-effort placement | 3.5 ✓ — global in the settings drawer, sent per request; per-thread override is a later refinement |
 | code highlighting lib | 3.3 |

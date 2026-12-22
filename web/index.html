@@ -22,9 +22,11 @@
       <main id="main">
         <header id="topbar">
           <span id="topbar-title">switchchat</span>
-          <div id="picker"><!-- 3.2: engine+model picker --></div>
-          <button id="gear" class="icon-btn" title="Settings"><!-- 3.5 --></button>
+          <div id="picker"></div>
+          <button id="gear" class="icon-btn" title="Settings">⚙</button>
         </header>
+
+        <div id="switch-status" hidden title="click to dismiss"></div>
 
         <div id="chat">
           <div id="messages"></div>
@@ -36,6 +38,60 @@
           </div>
         </div>
       </main>
+    </div>
+
+    <!-- settings drawer (3.5) -->
+    <aside id="drawer" hidden>
+      <div class="drawer-head">
+        <span>settings</span>
+        <button id="drawer-close" class="icon-btn" title="Close">✕</button>
+      </div>
+      <div class="drawer-body">
+        <label class="drawer-field">
+          server token
+          <input id="set-token" type="password" placeholder="~/.config/switchchat/token" autocomplete="off" />
+        </label>
+        <label class="drawer-field">
+          system prompt
+          <textarea id="set-system" rows="3" placeholder="prepended to every send"></textarea>
+        </label>
+        <div class="drawer-row">
+          <label class="drawer-field">
+            temperature
+            <input id="set-temp" type="number" step="0.1" min="0" max="2" placeholder="engine default" />
+          </label>
+          <label class="drawer-field">
+            max tokens
+            <input id="set-maxtok" type="number" step="1" min="1" placeholder="engine default" />
+          </label>
+        </div>
+        <label class="drawer-field">
+          reasoning effort
+          <select id="set-effort">
+            <option value="">engine default</option>
+            <option value="low">low</option>
+            <option value="medium">medium</option>
+            <option value="high">high</option>
+          </select>
+        </label>
+        <p class="drawer-note">
+          Global settings — threads remember their engine + model. Params ride
+          along on every send. Loading and unloading models lives in the engine
+          controls (coming).
+        </p>
+      </div>
+    </aside>
+
+    <!-- the Splash switch-gate (§4.3) -->
+    <div id="gate-overlay" hidden>
+      <div class="gate-card">
+        <div class="gate-title" id="gate-title"></div>
+        <div class="gate-body" id="gate-body"></div>
+        <div class="gate-actions">
+          <button id="gate-cancel" class="gate-btn">Cancel</button>
+          <button id="gate-switch" class="gate-btn primary">Switch</button>
+        </div>
+      </div>
     </div>
 
     <script src="marked.min.js"></script>

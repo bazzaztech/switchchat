@@ -384,14 +384,22 @@ async function dispatch(t) {
   streamCtl = ctl;
   setSendStreaming(true);
 
+  const s = state.settings;
   const history = t.messages
     .filter((m) => !m.stub && m !== reply)
     .map((m) => ({ role: m.role, content: m.content }));
+  if (s.system_prompt && s.system_prompt.trim()) {
+    history.unshift({ role: "system", content: s.system_prompt.trim() });
+  }
+  const params = {};
+  if (s.temperature) params.temperature = Number(s.temperature);
+  if (s.max_tokens) params.max_tokens = Number(s.max_tokens);
+  if (s.reasoning_effort) params.reasoning_effort = s.reasoning_effort;
   const body = JSON.stringify({
     engine: t.engine,
     model: t.model,
     messages: history,
-    params: state.settings.params || {},
+    params,
   });
 
   try {
@@ -593,6 +601,7 @@ function selectedModelState() {
 const SENDABLE = ACTIVE_STATES;
 
 function sendBlockReason() {
+  if (switching) return "engine is switching — waiting for the announcement";
   const st = selectedModelState();
   if (st === null) return "select a model first";
   if (st === "unknown") return "model state unknown — open the picker to refresh";
@@ -730,7 +739,7 @@ function pickerPanel() {
       row.className =
         "pmodel" +
         (selected ? " selected" : "") +
-        (e.up ? "" : " disabled");
+        (e.up || m.registry_key ? "" : " disabled");
       row.title = m.id;
       row.append(
         dot(ACTIVE_STATES.includes(m.state)),
@@ -742,8 +751,10 @@ function pickerPanel() {
         check.textContent = "✓";
         row.append(check);
       }
-      if (e.up) {
-        row.onclick = () => selectModel(e.name, m.id);
+      // Registry rows gate even on a stopped engine (§4.3: "Start SPLASH
+      // with X?"); everything else needs the engine up.
+      if (e.up || m.registry_key) {
+        row.onclick = () => pickModel(e, m);
       }
       group.append(row);
     }
@@ -781,7 +792,24 @@ function refreshRow() {
   return row;
 }
 
-function selectModel(engineName, modelId) {
+/// One click on a model row: apply the selection — or, for Splash registry
+/// entries, raise the switch-gate (§4.3). Selection is inert; the gate is
+/// the one intentional exception.
+function pickModel(engine, m) {
+  if (m.registry_key) {
+    gatePending = {
+      engine: engine.name,
+      model: m.id,
+      key: m.registry_key,
+      down: !engine.up,
+    };
+    openGate();
+    return;
+  }
+  applySelection(engine.name, m.id);
+}
+
+function applySelection(engineName, modelId) {
   const t = ensureSession(); // picking works from a cold browser
   t.engine = engineName;
   t.model = modelId;
@@ -797,6 +825,163 @@ document.addEventListener("click", (e) => {
     renderPicker();
   }
 });
+
+// ── the switch-gate (§4.3) ────────────────────────────────────────────────
+//
+// Selecting a Splash registry model is the one intentional exception to
+// "selection is inert": the engine must restart around a new model, so the
+// pick raises a confirmation. Cancel reverts (the selection was never
+// applied); Switch drives POST /api/engines/:name/swap and the status bar
+// counts elapsed seconds — loads take minutes, and a bare spinner would lie.
+
+let gatePending = null;
+let switching = null; // {engine, model} while a swap is in flight
+let switchTimer = null;
+
+const $gate = document.getElementById("gate-overlay");
+const $gateTitle = document.getElementById("gate-title");
+const $gateBody = document.getElementById("gate-body");
+const $switchStatus = document.getElementById("switch-status");
+
+function openGate() {
+  const g = gatePending;
+  $gateTitle.textContent = g.down
+    ? `Start ${g.engine} with "${g.model}"?`
+    : `Switch ${g.engine} to "${g.model}"?`;
+  $gateBody.textContent = g.down
+    ? "Starts the engine with this model — some models take a few minutes to load."
+    : "Restarts the engine — some models take a few minutes to load.";
+  $gate.hidden = false;
+}
+
+document.getElementById("gate-cancel").onclick = () => {
+  gatePending = null; // cancel reverts: the selection was never applied
+  $gate.hidden = true;
+};
+
+document.getElementById("gate-switch").onclick = () => {
+  const g = gatePending;
+  gatePending = null;
+  $gate.hidden = true;
+  if (g) runSwap(g);
+};
+
+// Click the backdrop to cancel, same as the button.
+$gate.onclick = (e) => {
+  if (e.target === $gate) {
+    gatePending = null;
+    $gate.hidden = true;
+  }
+};
+
+async function runSwap(g) {
+  switching = g;
+  updateSendButton();
+  const started = Date.now();
+  const label = () =>
+    `switching ${g.engine} → ${g.model}… ${Math.round((Date.now() - started) / 1000)}s`;
+  showSwitchStatus(label(), false);
+  switchTimer = setInterval(() => showSwitchStatus(label(), false), 1000);
+
+  let ok = false;
+  let msg = "";
+  try {
+    const res = await fetch(
+      `/api/engines/${encodeURIComponent(g.engine)}/swap`,
+      {
+        method: "POST",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ key: g.key }),
+      },
+    );
+    const v = await res.json().catch(() => ({}));
+    if (res.ok) {
+      ok = true;
+      msg = `switched to ${g.model} in ${v.elapsed_s ?? "?"}s ✓`;
+      // the swap landed — make it the thread's selection
+      const t = ensureSession();
+      t.engine = g.engine;
+      t.model = g.model;
+      persistThreads();
+    } else {
+      msg = `switch failed: ${v.error || res.status}`;
+    }
+  } catch (e) {
+    msg = `switch failed: ${e.message || e}`;
+  }
+  clearInterval(switchTimer);
+  switching = null;
+  showSwitchStatus(msg, !ok);
+  if (ok) {
+    setTimeout(() => {
+      if (!switching) hideSwitchStatus();
+    }, 6000);
+  }
+  fetchCatalog(false);
+  render();
+}
+
+function showSwitchStatus(text, isError) {
+  $switchStatus.textContent = text;
+  $switchStatus.classList.toggle("error", !!isError);
+  $switchStatus.hidden = false;
+}
+function hideSwitchStatus() {
+  $switchStatus.hidden = true;
+}
+$switchStatus.onclick = hideSwitchStatus;
+
+// ── settings drawer (3.5) ────────────────────────────────────────────────
+//
+// Global settings (threads remember engine+model; per-thread overrides are
+// a later refinement). Params ride along on every send; the system prompt
+// is prepended to the history.
+
+const $drawer = document.getElementById("drawer");
+const $setToken = document.getElementById("set-token");
+const $setSystem = document.getElementById("set-system");
+const $setTemp = document.getElementById("set-temp");
+const $setMaxtok = document.getElementById("set-maxtok");
+const $setEffort = document.getElementById("set-effort");
+
+function openDrawer() {
+  const s = state.settings;
+  $setToken.value = s.token || "";
+  $setSystem.value = s.system_prompt || "";
+  $setTemp.value = s.temperature ?? "";
+  $setMaxtok.value = s.max_tokens ?? "";
+  $setEffort.value = s.reasoning_effort || "";
+  $drawer.hidden = false;
+}
+
+document.getElementById("gear").onclick = () => {
+  if ($drawer.hidden) openDrawer();
+  else $drawer.hidden = true;
+};
+document.getElementById("drawer-close").onclick = () => {
+  $drawer.hidden = true;
+};
+
+$setToken.onchange = () => {
+  state.settings.token = $setToken.value.trim();
+  persistSettings();
+};
+$setSystem.onchange = () => {
+  state.settings.system_prompt = $setSystem.value;
+  persistSettings();
+};
+$setTemp.onchange = () => {
+  state.settings.temperature = $setTemp.value;
+  persistSettings();
+};
+$setMaxtok.onchange = () => {
+  state.settings.max_tokens = $setMaxtok.value;
+  persistSettings();
+};
+$setEffort.onchange = () => {
+  state.settings.reasoning_effort = $setEffort.value;
+  persistSettings();
+};
 
 // ── boot ──────────────────────────────────────────────────────────────────
 
