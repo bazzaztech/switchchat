@@ -300,7 +300,7 @@ fn ui(f: &mut Frame<'_>, app: &App) {
         Constraint::Length(1),
         Constraint::Min(4),
         Constraint::Length(LOG_PANE_LINES as u16 + 2),
-        Constraint::Length(4),
+        Constraint::Length(5),
     ])
     .areas(f.area());
 
@@ -383,17 +383,28 @@ fn ui(f: &mut Frame<'_>, app: &App) {
         log_area,
     );
 
-    // Keymap.
+    // Keymap + state legend — the glyphs aren't self-explanatory.
+    let dim = Style::new().fg(Color::DarkGray);
     f.render_widget(
         Paragraph::new(vec![
             Line::from(Span::styled(
                 " j/k move · s start · x stop · r restart",
-                Style::new().fg(Color::DarkGray),
+                dim,
             )),
             Line::from(Span::styled(
                 " l load · u unload · w swap (registry) · q quit",
-                Style::new().fg(Color::DarkGray),
+                dim,
             )),
+            Line::from(vec![
+                Span::styled(" ● ", Style::new().fg(Color::Green)),
+                Span::styled("served · ", dim),
+                Span::styled("◐ ", Style::new().fg(Color::Green)),
+                Span::styled("loaded · ", dim),
+                Span::styled("◑ ", Style::new().fg(Color::Yellow)),
+                Span::styled("resident (oMLX cache, evictable) · ", dim),
+                Span::styled("○ ", dim),
+                Span::styled("cold / registry", dim),
+            ]),
         ])
         .block(Block::default().borders(Borders::ALL).title(" keys ")),
         help_area,
@@ -654,6 +665,7 @@ mod tests {
         assert!(s.contains("served"), "state label");
         assert!(s.contains("swap"), "keymap mentions swap");
         assert!(s.contains("quit"), "keymap mentions quit");
+        assert!(s.contains("evictable"), "state legend explains ◑");
         assert!(s.contains("engines"), "list block title");
     }
 
