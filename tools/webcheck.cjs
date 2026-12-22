@@ -207,6 +207,50 @@ async function main() {
   check("composer present", d.getElementById("input") !== null);
   check("picker button present", d.querySelector(".picker-btn") !== null);
 
+  // 5b. Message actions: copy/edit/delete/regen, no "you" label, wider
+  // column. Seed one exchange; check the rendered matrix, the pure edit
+  // form (open + cancel — no dispatch), and the delete-pair splice.
+  w.eval(`(function () {
+    const t = state.threads[0];
+    t.messages.push(
+      { role: "user", content: "hello there", ts: 1 },
+      { role: "assistant", content: "hi", ts: 2, engine: "LLAMA.CPP", model: "X" },
+    );
+    render();
+  })()`);
+  const userMsg = d.querySelector(".msg-user");
+  const asstMsg = d.querySelector(".msg-assistant");
+  check("user message renders", !!userMsg);
+  check("no 'you' label", !userMsg.textContent.includes("you"), userMsg.textContent.slice(0, 40));
+  const acts = (el) =>
+    [...el.querySelectorAll(".msg-act")].map((b) => b.dataset.act).join(",");
+  check(
+    "user actions: copy, edit, delete",
+    acts(userMsg) === "copy,edit,delete",
+    acts(userMsg),
+  );
+  check(
+    "assistant actions: copy, delete, regen",
+    acts(asstMsg) === "copy,delete,regen",
+    acts(asstMsg),
+  );
+  const msgStyle = w.getComputedStyle(userMsg);
+  check(
+    "chat column is wide",
+    parseInt(msgStyle.maxWidth, 10) >= 1000,
+    msgStyle.maxWidth,
+  );
+  userMsg.querySelector('[data-act="edit"]').click();
+  check("edit opens the form", d.querySelector(".edit-input") !== null);
+  d.querySelector(".edit-cancel").click();
+  check("cancel restores the message", d.querySelector(".edit-input") === null);
+  w.eval(`msgAction(state.threads[0].messages[0], 0, "delete")`);
+  check(
+    "delete removes the user message and its reply",
+    d.querySelectorAll(".msg").length === 0,
+    String(d.querySelectorAll(".msg").length),
+  );
+
   // Report.
   let failed = 0;
   for (const c of checks) {

@@ -231,7 +231,7 @@ html, body {
   padding: 24px 18px 12px;
 }
 
-.msg { max-width: 54rem; margin: 0 auto 18px; }
+.msg { max-width: 70rem; margin: 0 auto 18px; }
 
 .msg-role {
   font-size: 12px;
@@ -241,23 +241,61 @@ html, body {
   letter-spacing: 0.06em;
 }
 
-.regen {
+/* Per-message actions — dimmed until hover, right-aligned under user
+   bubbles. Word buttons, not glyphs: the TUI legend lesson — say it
+   plainly. */
+.msg-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 6px;
+  opacity: 0.5;
+}
+.msg:hover .msg-actions {
+  opacity: 1;
+}
+.msg-act {
   background: none;
   border: none;
-  color: var(--fg-dim);
+  padding: 0;
   font: inherit;
-  text-transform: none;
-  letter-spacing: 0;
+  font-size: 11px;
+  color: var(--fg-dim);
   cursor: pointer;
-  padding: 0 4px;
-  border-radius: 4px;
-  margin-left: 6px;
 }
-.regen:hover { color: var(--accent); background: var(--bg3); }
+.msg-act:hover {
+  color: var(--accent);
+}
+.msg-user .msg-actions {
+  justify-content: flex-end;
+}
+
+/* Edit form — takes over the message being edited. */
+.msg-editing .edit-input {
+  width: 100%;
+  min-height: 80px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font: inherit;
+  resize: vertical;
+}
+.msg-editing .edit-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.edit-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  justify-content: flex-end;
+}
 
 .msg-user {
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
 }
 .msg-user .msg-body {
   max-width: 82%;
@@ -266,7 +304,6 @@ html, body {
   padding: 10px 14px;
   white-space: pre-wrap;
 }
-.msg-user .msg-role { text-align: right; }
 
 .msg-assistant .msg-body { line-height: 1.6; }
 .msg-assistant .msg-body > *:first-child { margin-top: 0; }
@@ -333,7 +370,7 @@ html, body {
 }
 
 .empty-hint {
-  max-width: 54rem;
+  max-width: 70rem;
   margin: 18vh auto 0;
   text-align: center;
   color: var(--fg-dim);
@@ -353,7 +390,7 @@ html, body {
   align-items: flex-end;
   gap: 8px;
   width: 100%;
-  max-width: 54rem;
+  max-width: 70rem;
   background: var(--bg2);
   border: 1px solid var(--border);
   border-radius: 16px;

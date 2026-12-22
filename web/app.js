@@ -204,24 +204,62 @@ function renderChat() {
     return;
   }
   t.messages.forEach((m, i) =>
-    $messages.append(renderMessage(m, i === t.messages.length - 1)),
+    $messages.append(renderMessage(m, i === t.messages.length - 1, i)),
   );
   scrollBottom();
 }
 
-function renderMessage(m, isLast) {
+function renderMessage(m, isLast, i) {
+  const t = activeThread();
   const wrap = document.createElement("div");
   const isUser = m.role === "user";
+
+  // Editing takes over the whole message.
+  if (editing === m) {
+    wrap.className = "msg msg-user msg-editing";
+    wrap.innerHTML =
+      `<textarea class="edit-input"></textarea>` +
+      `<div class="edit-actions">` +
+      `<button class="gate-btn edit-cancel">cancel</button>` +
+      `<button class="gate-btn primary edit-save">save &amp; resend</button>` +
+      `</div>`;
+    const ta = wrap.querySelector(".edit-input");
+    ta.value = m.content;
+    requestAnimationFrame(() => ta.focus());
+    wrap.querySelector(".edit-cancel").onclick = () => {
+      editing = null;
+      renderChat();
+    };
+    wrap.querySelector(".edit-save").onclick = () => {
+      const text = ta.value.trim();
+      editing = null;
+      if (!text || !t) {
+        renderChat();
+        return;
+      }
+      m.content = text;
+      // Everything after the edited message re-rolls from it.
+      t.messages.length = i + 1;
+      persistThreads();
+      render();
+      dispatch(t);
+    };
+    return wrap;
+  }
+
   wrap.className =
     "msg " + (isUser ? "msg-user" : "msg-assistant") + (m.stub ? " stub" : "");
-  wrap.innerHTML = msgHTML(m, isUser, { last: isLast, streaming: false });
-  const regen = wrap.querySelector(".regen");
-  if (regen) {
-    regen.onclick = (e) => {
+  wrap.innerHTML = msgHTML(m, isUser, {
+    static: true,
+    last: isLast,
+    streaming: false,
+  });
+  wrap.querySelectorAll(".msg-act").forEach((btn) => {
+    btn.onclick = (e) => {
       e.stopPropagation();
-      regenerate();
+      msgAction(m, i, btn.dataset.act, btn);
     };
-  }
+  });
   const head = wrap.querySelector(".thinking-head");
   if (head) {
     head.onclick = () => {
@@ -233,26 +271,97 @@ function renderMessage(m, isLast) {
   return wrap;
 }
 
+// ── per-message actions ─────────────────────────────────────────────────
+//
+// copy (all) · edit (user — re-rolls from there) · delete (all; a user
+// delete takes its reply with it) · regenerate (last assistant). The row
+// rides at the bottom of every message, dimmed until hover.
+
+let editing = null; // the message under edit (identity, not index)
+
+function msgAction(m, i, act, btn) {
+  const t = activeThread();
+  if (!t) return;
+
+  if (act === "copy") {
+    copyText(m.content);
+    const old = btn.textContent;
+    btn.textContent = "copied ✓";
+    setTimeout(() => (btn.textContent = old), 1200);
+    return;
+  }
+
+  if (act === "edit") {
+    if (streamCtl) return; // not mid-stream
+    editing = m;
+    renderChat();
+    return;
+  }
+
+  if (act === "delete") {
+    // A user message deletes with its reply; an assistant message goes alone.
+    const pair =
+      m.role === "user" &&
+      t.messages[i + 1] &&
+      t.messages[i + 1].role === "assistant"
+        ? 2
+        : 1;
+    t.messages.splice(i, pair);
+    persistThreads();
+    render();
+    return;
+  }
+
+  if (act === "regen") regenerate();
+}
+
+/// Clipboard with the insecure-context fallback: LAN browsers are on plain
+/// http, where navigator.clipboard doesn't exist — the same secure-context
+/// family as crypto.randomUUID.
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(() => legacyCopy(text));
+  } else {
+    legacyCopy(text);
+  }
+}
+
+function legacyCopy(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.append(ta);
+  ta.select();
+  try {
+    document.execCommand("copy");
+  } catch {
+    /* worst case: the user selects manually */
+  }
+  ta.remove();
+}
+
 const esc = (s) =>
   String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-/// One message's innards: role line, thinking block, body, error, stats.
-/// Shared by the static renderer and the streaming view. `opts.last` +
-/// `opts.streaming` gate the regenerate action (last assistant message,
-/// not currently streaming).
+/// One message's innards: role line, thinking block, body, error, stats,
+/// action row. Shared by the static renderer and the streaming view.
+/// `opts.static` gates the action row (the streaming view passes nothing —
+/// the live message is still being written); `opts.last` gates regenerate.
 function msgHTML(m, isUser, opts) {
   opts = opts || {};
-  const role = isUser
-    ? "you"
-    : m.engine && m.model
-      ? `${esc(m.engine)} · ${esc(m.model)}`
-      : "assistant";
-  let roleHtml = `<div class="msg-role">${role}`;
-  if (!isUser && !m.stub && opts.last && !opts.streaming) {
-    roleHtml += ` <button class="regen" title="Regenerate this answer">↻ regenerate</button>`;
+  const parts = [];
+
+  // Role line — assistant only. A user message is self-evident (the
+  // right-aligned bubble says so), and the "you" label made it look like a
+  // form field.
+  if (!isUser) {
+    const role =
+      m.engine && m.model
+        ? `${esc(m.engine)} · ${esc(m.model)}`
+        : "assistant";
+    parts.push(`<div class="msg-role">${role}</div>`);
   }
-  roleHtml += "</div>";
-  const parts = [roleHtml];
 
   if (!isUser && m.reasoning) {
     const open = !!m.thinkingOpen;
@@ -274,6 +383,18 @@ function msgHTML(m, isUser, opts) {
   if (m.timings) {
     const stats = statsLine(m.timings);
     if (stats) parts.push(`<div class="stats">${esc(stats)}</div>`);
+  }
+
+  if (opts.static && (m.content || m.error)) {
+    let acts = `<div class="msg-actions">`;
+    acts += `<button class="msg-act" data-act="copy" title="Copy to clipboard">copy</button>`;
+    if (isUser)
+      acts += `<button class="msg-act" data-act="edit" title="Edit and resend">edit</button>`;
+    acts += `<button class="msg-act" data-act="delete" title="Delete">delete</button>`;
+    if (!isUser && opts.last)
+      acts += `<button class="msg-act" data-act="regen" title="Regenerate this answer">↻ regenerate</button>`;
+    acts += `</div>`;
+    parts.push(acts);
   }
   return parts.join("");
 }
