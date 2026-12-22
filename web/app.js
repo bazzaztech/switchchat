@@ -693,9 +693,9 @@ function renderPicker() {
   $picker.append(btn, refresh);
   if (pickerOpen) $picker.append(pickerPanel());
   updateSendButton();
-  // The drawer's engine cards ride the same catalog — keep them fresh
-  // while it's open (renderSetEngines is a no-op cost when closed).
-  if (!$drawer.hidden) renderSetEngines();
+  // The settings modal's engine cards ride the same catalog — keep them
+  // fresh while it's open (renderSetEngines is a no-op cost when closed).
+  if (!$settings.hidden) renderSetEngines();
 }
 
 /// The send button: live only when the selection is sendable (or a stream
@@ -950,12 +950,14 @@ function hideSwitchStatus() {
 }
 $switchStatus.onclick = hideSwitchStatus;
 
-// ── settings drawer (3.5) ────────────────────────────────────────────────
+// ── settings modal (3.5 → 4.5) ───────────────────────────────────────────
 //
 // Global settings (threads remember engine+model; per-thread overrides are
 // a later refinement). Params ride along on every send; the system prompt
-// is prepended to the history.
+// is prepended to the history. A large centered modal — the engine cards
+// want room — closed by ✕, backdrop click, or Esc.
 
+const $settings = document.getElementById("settings-overlay");
 const $drawer = document.getElementById("drawer");
 const $setToken = document.getElementById("set-token");
 const $setSystem = document.getElementById("set-system");
@@ -972,7 +974,7 @@ function openDrawer() {
   $setMaxtok.value = s.max_tokens ?? "";
   $setEffort.value = s.reasoning_effort || "";
   renderSetEngines();
-  $drawer.hidden = false;
+  $settings.hidden = false;
 }
 
 /// Engine control cards — the TUI's verbs, in the drawer. Rendered from the
@@ -1044,12 +1046,22 @@ $setEngines.addEventListener("click", (e) => {
 });
 
 document.getElementById("gear").onclick = () => {
-  if ($drawer.hidden) openDrawer();
-  else $drawer.hidden = true;
+  if ($settings.hidden) openDrawer();
+  else $settings.hidden = true;
 };
 document.getElementById("drawer-close").onclick = () => {
-  $drawer.hidden = true;
+  $settings.hidden = true;
 };
+
+// Backdrop click closes, same as the ✕.
+$settings.onclick = (e) => {
+  if (e.target === $settings) $settings.hidden = true;
+};
+
+// Esc closes the modal — modal convention.
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$settings.hidden) $settings.hidden = true;
+});
 
 $setToken.onchange = () => {
   state.settings.token = $setToken.value.trim();

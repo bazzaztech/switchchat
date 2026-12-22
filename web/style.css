@@ -394,23 +394,30 @@ html, body {
   border-radius: 5px;
   border: 2px solid var(--bg);
 }
-/* ── settings drawer (3.5) ─────────────────────────────── */
+/* ── settings modal (3.5 → 4.5) ────────────────────────── */
 
-#drawer {
+#settings-overlay {
   position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  /* Wide enough for a full model id + state + its action buttons on one
-     line ("AtomicChat-Muse-Glimmer-…-Q4_K_M" alone runs ~340px at 12px);
-     92vw keeps narrow windows usable. */
-  width: min(560px, 92vw);
-  background: var(--bg2);
-  border-left: 1px solid var(--border);
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
   z-index: 80;
   display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#drawer {
+  /* A large centered modal: the engine cards get real room — a full model
+     id + state + action buttons on one line, no ellipsis. 94vw keeps narrow
+     windows usable; the body scrolls when the engine list outgrows 88vh. */
+  width: min(760px, 94vw);
+  max-height: 88vh;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  display: flex;
   flex-direction: column;
-  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
 }
 
 .drawer-head {
@@ -534,7 +541,7 @@ html, body {
    switch-popup that opened on load and could not be dismissed.) */
 
 #gate-overlay[hidden],
-#drawer[hidden],
+#settings-overlay[hidden],
 #switch-status[hidden] {
   display: none;
 }

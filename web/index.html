@@ -40,8 +40,9 @@
       </main>
     </div>
 
-    <!-- settings drawer (3.5) -->
-    <aside id="drawer" hidden>
+    <!-- settings modal (3.5 → 4.5: a large centered modal, not a drawer) -->
+    <div id="settings-overlay" hidden>
+      <aside id="drawer">
       <div class="drawer-head">
         <span>settings</span>
         <button id="drawer-close" class="icon-btn" title="Close">✕</button>
@@ -82,8 +83,9 @@
           <code>switchchat tui</code> and <code>ctl</code> — one operation at
           a time; the status bar counts elapsed.
         </p>
-      </div>
-    </aside>
+        </div>
+      </aside>
+    </div>
 
     <!-- the Splash switch-gate (§4.3) -->
     <div id="gate-overlay" hidden>

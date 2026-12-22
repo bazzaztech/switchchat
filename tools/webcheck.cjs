@@ -80,7 +80,7 @@ async function main() {
 
   // 1. The [hidden]-vs-display bug: hidden elements must compute to none.
   check("gate overlay hidden on load", cs("gate-overlay") === "none", cs("gate-overlay"));
-  check("drawer hidden on load", cs("drawer") === "none", cs("drawer"));
+  check("settings modal hidden on load", cs("settings-overlay") === "none", cs("settings-overlay"));
   check("switch-status hidden on load", cs("switch-status") === "none", cs("switch-status"));
 
   // 2. The gate opens — and Cancel dismisses it *for real* (computed style,
@@ -108,19 +108,19 @@ async function main() {
   );
   d.getElementById("gate-cancel").click();
 
-  // 4. Drawer opens and closes.
+  // 4. The settings modal opens and closes.
   d.getElementById("gear").click();
-  check("drawer opens", cs("drawer") === "flex", cs("drawer"));
+  check("modal opens", cs("settings-overlay") === "flex", cs("settings-overlay"));
   check("drawer fields load", d.getElementById("set-token") !== null);
   // NB: cs() returns .display — read the style object directly for width.
   const drawerStyle = w.getComputedStyle(d.getElementById("drawer"));
   check(
-    "drawer is wide enough for model rows",
+    "modal is large enough for model rows",
     parseInt(drawerStyle.width, 10) >= 480,
     drawerStyle.width,
   );
   d.getElementById("drawer-close").click();
-  check("drawer closes", cs("drawer") === "none", cs("drawer"));
+  check("modal closes", cs("settings-overlay") === "none", cs("settings-overlay"));
 
   // 4b. The engines section (4.5): the live catalog renders control cards.
   if (w.__fetchErr) console.log("  (injected fetch errored:", w.__fetchErr + ")");
@@ -186,6 +186,20 @@ async function main() {
     d.querySelector("#set-engines [data-op]") !== null,
   );
   d.getElementById("drawer-close").click();
+
+  // 4d. Modal behavior: backdrop click and Esc close.
+  d.getElementById("gear").click();
+  d.getElementById("settings-overlay").dispatchEvent(
+    new w.MouseEvent("click", { bubbles: true }),
+  );
+  check(
+    "backdrop click closes",
+    cs("settings-overlay") === "none",
+    cs("settings-overlay"),
+  );
+  d.getElementById("gear").click();
+  d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
+  check("Esc closes", cs("settings-overlay") === "none", cs("settings-overlay"));
 
   // 5. Sessions still work (regression floor).
   w.eval(`newSession()`);
