@@ -149,7 +149,7 @@ fn handle_key(app: &mut App, key: KeyEvent) -> Option<Op> {
             app.cursor = app.cursor.saturating_sub(1);
             None
         }
-        KeyCode::Char('q') => {
+        KeyCode::Char('q') | KeyCode::Esc => {
             app.quit = true;
             None
         }
@@ -306,7 +306,7 @@ fn ui(f: &mut Frame<'_>, app: &App) {
         Constraint::Length(1),
         Constraint::Min(4),
         Constraint::Length(LOG_PANE_LINES as u16 + 2),
-        Constraint::Length(5),
+        Constraint::Length(6),
     ])
     .areas(f.area());
 
@@ -389,7 +389,9 @@ fn ui(f: &mut Frame<'_>, app: &App) {
         log_area,
     );
 
-    // Keymap + state legend — the glyphs aren't self-explanatory.
+    // Keymap + state legend — the glyphs aren't self-explanatory, and
+    // exit gets its own line: if you have to ask how home works, the
+    // UI is lying about itself.
     let dim = Style::new().fg(Color::DarkGray);
     f.render_widget(
         Paragraph::new(vec![
@@ -397,10 +399,8 @@ fn ui(f: &mut Frame<'_>, app: &App) {
                 " j/k move · s start · x stop · r restart",
                 dim,
             )),
-            Line::from(Span::styled(
-                " l load · u unload · w swap (registry) · q quit",
-                dim,
-            )),
+            Line::from(Span::styled(" l load · u unload · w swap (registry)", dim)),
+            Line::from(Span::styled(" q / Esc quit", dim)),
             Line::from(vec![
                 Span::styled(" ● ", Style::new().fg(Color::Green)),
                 Span::styled("served · ", dim),
@@ -636,6 +636,10 @@ mod tests {
     fn quit_keys() {
         let mut app = App::new(engines());
         handle_key(&mut app, key(KeyCode::Char('q')));
+        assert!(app.quit);
+
+        let mut app = App::new(engines());
+        handle_key(&mut app, key(KeyCode::Esc));
         assert!(app.quit);
 
         let mut app = App::new(engines());
