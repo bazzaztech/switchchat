@@ -601,13 +601,14 @@ function selectedModelState() {
 const SENDABLE = ACTIVE_STATES;
 
 function sendBlockReason() {
-  if (switching) return "engine is switching — waiting for the announcement";
+  if (engineOp && engineOp.swap)
+    return "engine is switching — waiting for the announcement";
   const st = selectedModelState();
   if (st === null) return "select a model first";
   if (st === "unknown") return "model state unknown — open the picker to refresh";
-  if (st === "down") return "engine stopped";
-  if (st === "cold") return "model is cold — load it first (controls land in settings)";
-  if (st === "registry") return "model not served — the switch-gate lands in 3.5";
+  if (st === "down") return "engine stopped — start it from settings (⚙)";
+  if (st === "cold") return "model is cold — load it from settings (⚙)";
+  if (st === "registry") return "model not served — pick it to raise the switch-gate";
   return null; // sendable
 }
 
@@ -692,6 +693,9 @@ function renderPicker() {
   $picker.append(btn, refresh);
   if (pickerOpen) $picker.append(pickerPanel());
   updateSendButton();
+  // The drawer's engine cards ride the same catalog — keep them fresh
+  // while it's open (renderSetEngines is a no-op cost when closed).
+  if (!$drawer.hidden) renderSetEngines();
 }
 
 /// The send button: live only when the selection is sendable (or a stream
@@ -835,8 +839,10 @@ document.addEventListener("click", (e) => {
 // counts elapsed seconds — loads take minutes, and a bare spinner would lie.
 
 let gatePending = null;
-let switching = null; // {engine, model} while a swap is in flight
-let switchTimer = null;
+// One engine operation in flight at a time — the TUI's `busy`, here too.
+// A swap restarting an engine while a load talks to it is a race nobody
+// asked for. A swap additionally blocks send: the model underneath changes.
+let engineOp = null; // { label, swap }
 
 const $gate = document.getElementById("gate-overlay");
 const $gateTitle = document.getElementById("gate-title");
@@ -859,11 +865,25 @@ document.getElementById("gate-cancel").onclick = () => {
   $gate.hidden = true;
 };
 
-document.getElementById("gate-switch").onclick = () => {
+document.getElementById("gate-switch").onclick = async () => {
   const g = gatePending;
   gatePending = null;
   $gate.hidden = true;
-  if (g) runSwap(g);
+  if (!g) return;
+  const ok = await runEngineOp(
+    `switch ${g.engine} → ${g.model}`,
+    `/api/engines/${encodeURIComponent(g.engine)}/swap`,
+    { key: g.key },
+    true,
+  );
+  if (ok) {
+    // the swap landed — make it the thread's selection
+    const t = ensureSession();
+    t.engine = g.engine;
+    t.model = g.model;
+    persistThreads();
+    render();
+  }
 };
 
 // Click the backdrop to cancel, same as the button.
@@ -874,51 +894,50 @@ $gate.onclick = (e) => {
   }
 };
 
-async function runSwap(g) {
-  switching = g;
+async function runEngineOp(label, path, body, swap) {
+  if (engineOp) return false;
+  engineOp = { label, swap };
   updateSendButton();
+  renderSetEngines();
   const started = Date.now();
-  const label = () =>
-    `switching ${g.engine} → ${g.model}… ${Math.round((Date.now() - started) / 1000)}s`;
-  showSwitchStatus(label(), false);
-  switchTimer = setInterval(() => showSwitchStatus(label(), false), 1000);
+  const tick = () =>
+    showSwitchStatus(
+      `${label}… ${Math.round((Date.now() - started) / 1000)}s`,
+      false,
+    );
+  tick();
+  const timer = setInterval(tick, 1000);
 
   let ok = false;
   let msg = "";
   try {
-    const res = await fetch(
-      `/api/engines/${encodeURIComponent(g.engine)}/swap`,
-      {
-        method: "POST",
-        headers: { ...authHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify({ key: g.key }),
-      },
-    );
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { ...authHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+    });
     const v = await res.json().catch(() => ({}));
     if (res.ok) {
       ok = true;
-      msg = `switched to ${g.model} in ${v.elapsed_s ?? "?"}s ✓`;
-      // the swap landed — make it the thread's selection
-      const t = ensureSession();
-      t.engine = g.engine;
-      t.model = g.model;
-      persistThreads();
+      msg = `${label} ✓ in ${v.elapsed_s ?? "?"}s`;
     } else {
-      msg = `switch failed: ${v.error || res.status}`;
+      msg = `${label} — ${v.error || res.status}`;
     }
   } catch (e) {
-    msg = `switch failed: ${e.message || e}`;
+    msg = `${label} — ${e.message || e}`;
   }
-  clearInterval(switchTimer);
-  switching = null;
+  clearInterval(timer);
+  engineOp = null;
   showSwitchStatus(msg, !ok);
   if (ok) {
     setTimeout(() => {
-      if (!switching) hideSwitchStatus();
+      if (!engineOp) hideSwitchStatus();
     }, 6000);
   }
   fetchCatalog(false);
-  render();
+  updateSendButton();
+  renderSetEngines();
+  return ok;
 }
 
 function showSwitchStatus(text, isError) {
@@ -943,6 +962,7 @@ const $setSystem = document.getElementById("set-system");
 const $setTemp = document.getElementById("set-temp");
 const $setMaxtok = document.getElementById("set-maxtok");
 const $setEffort = document.getElementById("set-effort");
+const $setEngines = document.getElementById("set-engines");
 
 function openDrawer() {
   const s = state.settings;
@@ -951,8 +971,77 @@ function openDrawer() {
   $setTemp.value = s.temperature ?? "";
   $setMaxtok.value = s.max_tokens ?? "";
   $setEffort.value = s.reasoning_effort || "";
+  renderSetEngines();
   $drawer.hidden = false;
 }
+
+/// Engine control cards — the TUI's verbs, in the drawer. Rendered from the
+/// live catalog; every catalog refresh re-renders them while the drawer is
+/// open, so the dots and states stay live.
+function renderSetEngines() {
+  if (!catalog) {
+    $setEngines.innerHTML = `<p class="drawer-note">${esc(
+      catalogError || "engines unavailable",
+    )}</p>`;
+    return;
+  }
+  $setEngines.classList.toggle("busy", !!engineOp);
+  let html = "";
+  for (const e of catalog.engines) {
+    html += `<div class="engine-card">
+      <div class="engine-head">
+        <span class="dot ${e.up ? "on" : "off"}"></span>
+        <span class="e-name">${esc(e.short || e.name)}</span>
+        <span class="e-state">${e.up ? "up" : "down"}</span>`;
+    if (e.up) {
+      html += `<button class="op-btn" data-op="stop" data-engine="${esc(e.name)}">stop</button>
+        <button class="op-btn" data-op="restart" data-engine="${esc(e.name)}">restart</button>`;
+    } else {
+      html += `<button class="op-btn" data-op="start" data-engine="${esc(e.name)}">start</button>`;
+    }
+    html += `</div><div class="engine-models">`;
+    for (const m of e.models) {
+      const active =
+        m.state === "served" || m.state === "loaded" || m.state === "resident";
+      html += `<div class="engine-model">
+        <span class="dot ${active ? "on" : "off"}"></span>
+        <span class="m-id" title="${esc(m.id)}">${esc(m.id)}</span>
+        <span class="m-state">${esc(m.state)}</span>`;
+      if (m.registry_key) {
+        html += `<button class="op-btn" data-op="swap" data-engine="${esc(e.name)}" data-model="${esc(m.id)}" data-key="${esc(m.registry_key)}">swap</button>`;
+      }
+      const op = active ? "unload" : "load";
+      html += `<button class="op-btn" data-op="${op}" data-engine="${esc(e.name)}" data-model="${esc(m.id)}">${op}</button>`;
+      html += `</div>`;
+    }
+    html += `</div></div>`;
+  }
+  $setEngines.innerHTML = html;
+}
+
+// Delegated: cards rebuild on every poll, so the listener lives on the
+// container, not on buttons that come and go.
+$setEngines.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-op]");
+  if (!btn || engineOp) return;
+  const { op, engine, model, key } = btn.dataset;
+  const path = `/api/engines/${encodeURIComponent(engine)}/${op}`;
+  const body =
+    op === "swap"
+      ? { key }
+      : op === "load" || op === "unload"
+        ? { model }
+        : {};
+  const label =
+    op === "swap"
+      ? `switch ${engine} → ${model}`
+      : op === "load"
+        ? `load ${model}`
+        : op === "unload"
+          ? `unload ${model}`
+          : `${op} ${engine}`;
+  runEngineOp(label, path, body, op === "swap");
+});
 
 document.getElementById("gear").onclick = () => {
   if ($drawer.hidden) openDrawer();

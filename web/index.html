@@ -74,10 +74,13 @@
             <option value="high">high</option>
           </select>
         </label>
+        <div class="drawer-label">engines</div>
+        <div id="set-engines"></div>
         <p class="drawer-note">
           Global settings — threads remember their engine + model. Params ride
-          along on every send. Loading and unloading models lives in the engine
-          controls (coming).
+          along on every send. Engine controls drive the same endpoints as
+          <code>switchchat tui</code> and <code>ctl</code> — one operation at
+          a time; the status bar counts elapsed.
         </p>
       </div>
     </aside>

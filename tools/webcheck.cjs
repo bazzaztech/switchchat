@@ -12,11 +12,13 @@
 // stays node_modules-free. Paired with tools/webcheck.sh.
 
 const { JSDOM } = require("jsdom");
+const fs = require("fs");
+const path = require("path");
 
-const URL = process.argv[2] || "http://localhost:8083/";
+const TARGET = process.argv[2] || "http://localhost:8083/";
 
 async function main() {
-  const dom = await JSDOM.fromURL(URL, {
+  const dom = await JSDOM.fromURL(TARGET, {
     runScripts: "dangerously",
     resources: "usable",
     pretendToBeVisual: true,
@@ -28,6 +30,35 @@ async function main() {
       if (window.crypto && !window.crypto.randomUUID) {
         window.crypto.randomUUID = () =>
           "test-" + Math.random().toString(36).slice(2);
+      }
+      // jsdom has no fetch — the page's catalog needs one. Node's does;
+      // resolve the page's relative URLs against the target.
+      window.fetch = (u, o) => {
+        try {
+          return fetch(new URL(u, TARGET), o).catch((e) => {
+            window.__fetchErr = String((e && e.message) || e);
+            throw e;
+          });
+        } catch (e) {
+          window.__fetchErr = String((e && e.message) || e);
+          throw e;
+        }
+      };
+      // Seed the real token so /api/engines answers 200, not 401 — the
+      // engines section renders from the live catalog.
+      try {
+        const tok = fs.readFileSync(
+          path.join(process.env.HOME, ".config/switchchat/token"),
+          "utf8",
+        ).trim();
+        if (tok) {
+          window.localStorage.setItem(
+            "switchchat.settings",
+            JSON.stringify({ token: tok }),
+          );
+        }
+      } catch {
+        /* no token file — gate open, fine */
       }
     },
   });
@@ -83,6 +114,71 @@ async function main() {
   check("drawer fields load", d.getElementById("set-token") !== null);
   d.getElementById("drawer-close").click();
   check("drawer closes", cs("drawer") === "none", cs("drawer"));
+
+  // 4b. The engines section (4.5): the live catalog renders control cards.
+  if (w.__fetchErr) console.log("  (injected fetch errored:", w.__fetchErr + ")");
+  d.getElementById("gear").click();
+  const se = d.getElementById("set-engines");
+  check(
+    "engines section renders control cards",
+    se.querySelector("[data-op]") !== null,
+    se.textContent.slice(0, 80),
+  );
+  check(
+    "catalog engines are named",
+    /llama/i.test(se.textContent),
+    se.textContent.slice(0, 80),
+  );
+
+  // 4c. The click path, stubbed: click a real control button, capture the
+  // request, restore. POSTs get a canned 200 so nothing on the server
+  // moves; GETs pass through to the real fetch.
+  const realFetch = w.fetch;
+  w.__lastOp = null;
+  w.fetch = (u, o) => {
+    if (o && o.method === "POST") {
+      w.__lastOp = { url: String(u), body: o.body };
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ ok: true, elapsed_s: 1 }),
+      });
+    }
+    return realFetch(u, o);
+  };
+  const btn = se.querySelector("[data-op]");
+  const opName = btn ? btn.dataset.op : null;
+  btn.click();
+  await new Promise((r) => setTimeout(r, 150));
+  check(
+    "click drives the op endpoint",
+    w.__lastOp && w.__lastOp.url.endsWith("/" + opName),
+    (w.__lastOp && w.__lastOp.url) || "no request",
+  );
+  check(
+    "op body is json",
+    (() => {
+      try {
+        JSON.parse(w.__lastOp.body);
+        return true;
+      } catch {
+        return false;
+      }
+    })(),
+  );
+  check(
+    "status bar counts the op",
+    !d.getElementById("switch-status").hidden,
+  );
+  // Restore and let the catalog recover.
+  w.fetch = realFetch;
+  w.eval("fetchCatalog(false)");
+  await new Promise((r) => setTimeout(r, 400));
+  check(
+    "catalog recovered after the op",
+    d.querySelector("#set-engines [data-op]") !== null,
+  );
+  d.getElementById("drawer-close").click();
 
   // 5. Sessions still work (regression floor).
   w.eval(`newSession()`);

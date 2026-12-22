@@ -535,3 +535,89 @@ html, body {
 #switch-status[hidden] {
   display: none;
 }
+
+/* ── drawer: engine controls (4.5) ───────────────────────────
+   The TUI's verbs, in the drawer: one card per engine, lifecycle
+   buttons on the head, load/unload/swap per model row. Cards
+   rebuild on every catalog poll, so their listeners live on the
+   container (delegation), not on the buttons. */
+
+.drawer-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--fg-dim);
+  margin: 16px 0 6px;
+}
+
+.engine-card {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+
+.engine-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+}
+
+.e-name {
+  font-weight: 600;
+  flex: 1;
+}
+
+.e-state {
+  color: var(--fg-dim);
+  font-size: 11px;
+}
+
+.engine-models {
+  border-top: 1px solid var(--border);
+}
+
+.engine-model {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.m-id {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-state {
+  color: var(--fg-dim);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.op-btn {
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg3);
+  color: var(--fg);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.op-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* one operation at a time — the TUI's busy, here too */
+#set-engines.busy .op-btn {
+  opacity: 0.45;
+  pointer-events: none;
+}

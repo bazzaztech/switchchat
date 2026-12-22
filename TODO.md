@@ -136,10 +136,11 @@
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds.
   - **deps:** phase 2 + 3 working
 
-- [ ] **4.5 · settings: model load / unload**
+- [x] **4.5 · settings: engine controls** *(revved by the owner: all TUI verbs, not just load/unload)*
   - **Do:** a settings section that loads and unloads models explicitly — router `/models/load` + `/models/unload`, Splash via the swap-gate (§4.3), oMLX per its admin API. Send already requires an active selection (§4.8), so this is where cold models get warmed on purpose.
   - **Done when:** a cold model loads from settings and the send button enables without a page reload; unload frees a slot.
   - **deps:** 4.1, 4.2
+  - **✓ 2026-06-11** — the rev: **every TUI verb in the drawer** — engine cards (dot, up/down, start/stop/restart) with per-model rows (state dot, load/unload, swap on registry keys). Global, not per-model settings; the picker keeps its gate; the drawer's swap button *is* the confirmation (explicit control — no gate needed when the act is the control). One op at a time (`engineOp` busy — the TUI's rule); swap additionally blocks send. Pure frontend: all six endpoints shipped with 4.2. Delegated listeners (cards rebuild on every poll). `sendBlockReason` messages de-staled. **webcheck 15→19**: jsdom gets Node's fetch injected (the catalog never loaded there before!) + a token seed, the engines section renders from the live catalog, and the **click path is proven stubbed** — click a real button, capture the request, canned 200, restore: no server side effects. Bonus bug: the webcheck's own `const URL` shadowed the global URL constructor — "URL is not a constructor" inside the injected fetch. Owner's live load-click = final acceptance.
 
 ---
 
