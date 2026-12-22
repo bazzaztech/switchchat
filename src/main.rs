@@ -15,6 +15,7 @@ mod engine;
 mod mock;
 mod relay;
 mod server;
+mod tui;
 
 use std::path::PathBuf;
 
@@ -39,6 +40,11 @@ fn main() {
             });
         }
         Some("ctl") => run_ctl(&cfg, &rest),
+        Some("tui") => {
+            if let Err(e) = tui::run(&cfg) {
+                eprintln!("switchchat tui: {e}");
+            }
+        }
         Some("status") | None => {
             let catalog = catalog::Catalog::build(&cfg);
             if json {

@@ -59,7 +59,7 @@ impl Engine {
 }
 
 /// The top-level config.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
 pub struct Config {
     #[serde(default = "default_listen")]
     pub listen: String,

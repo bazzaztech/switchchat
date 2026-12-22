@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `4.3 · switchchat tui (ratatui cockpit)`
+**▶ Next up:** `4.4 · packaging & release`
 
 ---
 
@@ -125,10 +125,11 @@
   - **deps:** 4.1, 3.5
   - **✓ 2026-06-11 (server)** — `POST /api/engines/:name/{start,stop,restart,swap,load,unload}`, controller **injected into the router** (`start_with`) so 5 endpoint tests run against a fake. Failed op → 502 with the controller's message (the popup will show it verbatim); swap key from `{key}` or the registry default. Live: gate/404s/double-404 passthrough + a **real stop→start round-trip that found two launchd bugs**: `bootstrap` only *loads* the job (RunAtLoad=false → nothing runs; must kickstart after), and bootstrap's domain-target is `gui/<uid>` — the service id lives in the plist path, not the domain. The 4.1 fake tests had asserted the *shape* of the wrong call. *(Popup wiring: 3.5 ✓ — done-when complete.)*
 
-- [ ] **4.3 · `switchchat tui` (ratatui cockpit)**
+- [x] **4.3 · `switchchat tui` (ratatui cockpit)**
   - **Do:** the engine cockpit over the control module + engine status; replaces the Python TUI.
   - **Done when:** the TUI shows and controls the engines; the Python TUI retires to a tag.
   - **deps:** 4.1
+  - **✓ 2026-06-11** — `src/tui.rs`: poller thread (2s, same `Catalog::build` as the web) + 250ms event loop + one op at a time through `Control::live` (start/stop/restart, load/unload, swap on registry rows). Flat cursor space (engine rows + model rows), live dots, log notebook, keymap. **7 new tests** — rows/clamp, key→op mapping, busy-swallow, quit keys, vanished-engine shaping, and two `TestBackend` render assertions (no TTY needed). The test *caught a real gap*: `w` on an engine row was a silent no-op → now logs "pick a model row first". Live smoke via `script` pty: engines, states, cursor, polling, clean exit ✓. Python TUI: superseded; wherever it lives, tag it in the 4.4 cleanup. **52 tests.**
 
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; GitHub Actions on `v*` tags (later).

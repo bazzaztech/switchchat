@@ -18,8 +18,6 @@
 //! Port contention: dropped as a feature (it existed only for the
 //! llama.cpp↔preprod `:8080` pair; see the conversation record).
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -491,7 +489,8 @@ impl Control {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
 
     // ── fakes ─────────────────────────────────────────────────────────────
     //
