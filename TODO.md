@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `3.2 · catalog picker`
+**▶ Next up:** `3.3 · streaming chat + thinking blocks`
 
 ---
 
@@ -85,10 +85,11 @@
   - **deps:** 2.1
   - **✓ 2026-06-11** — `web/{index.html,style.css,app.js}` + vendored `marked@15.0.12` (40 KB, the only vendored file). Shell: sidebar (sessions: new / rename / delete / select) · top bar (title, picker slot, gear slot) · chat column (messages, composer with Enter-to-send + autosize). Sessions + settings in localStorage per §4.7; dark/light theme toggle. Send appends a marked-rendered exchange with a stub reply (3.3 replaces it). Server serves the four embedded assets; all public.
 
-- [ ] **3.2 · catalog picker**
+- [x] **3.2 · catalog picker**
   - **Do:** grouped engine + model picker with state dots (`●` / `○`), refreshed from `/api/engines`; selection is inert.
   - **Done when:** the picker shows every engine + model state; picking selects without side effects.
   - **deps:** 2.2, 3.1
+  - **✓ 2026-06-11** — top-bar dropdown: grouped per engine (dot + name + port + count), model rows with state dots (`served`/`loaded`/`resident` green, rest grey), down engines greyed + "engine stopped" note, selected row ✓. Selection persists per thread (§4.4) and the button reflects it. 401 → token prompt → save → retry. Refresh on open + manual ⟳. Zero server changes — the catalog DTO already had everything.
 
 - [ ] **3.3 · streaming chat + thinking blocks**
   - **Do:** send via `/api/chat`, parse SSE (`ReadableStream`), render content + the collapsible thinking block (live → auto-collapse), stats strip from `timings`.

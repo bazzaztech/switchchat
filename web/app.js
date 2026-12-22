@@ -104,6 +104,7 @@ function render() {
   document.documentElement.dataset.theme = state.settings.theme;
   renderSidebar();
   renderChat();
+  renderPicker();
 }
 
 function renderSidebar() {
@@ -256,9 +257,183 @@ document.getElementById("theme-toggle").onclick = () => {
   render();
 };
 
+// ── picker (3.2) ──────────────────────────────────────────────────────────
+//
+// Grouped engine+model dropdown. The discipline: **selection is inert** —
+// picking a model sets the thread's target for the next send. It starts
+// nothing, loads nothing. (The switch-gate popup, 3.5, is the one exception
+// by design.)
+
+const $picker = document.getElementById("picker");
+let catalog = null; // last /api/engines payload
+let pickerOpen = false;
+
+const ACTIVE_STATES = ["served", "loaded", "resident"];
+
+function authHeaders() {
+  return state.settings.token
+    ? { Authorization: "Bearer " + state.settings.token }
+    : {};
+}
+
+async function fetchCatalog(retryOn401 = true) {
+  let res;
+  try {
+    res = await fetch("/api/engines", { headers: authHeaders() });
+  } catch {
+    catalog = null;
+    renderPicker();
+    return;
+  }
+  if (res.status === 401 && retryOn401) {
+    const token = prompt("switchchat token");
+    if (token !== null && token.trim()) {
+      state.settings.token = token.trim();
+      persistSettings();
+      return fetchCatalog(false);
+    }
+  }
+  if (!res.ok) {
+    catalog = null;
+    renderPicker();
+    return;
+  }
+  catalog = await res.json();
+  renderPicker();
+}
+
+function dot(on) {
+  const d = document.createElement("span");
+  d.className = "dot " + (on ? "on" : "off");
+  return d;
+}
+
+function pickerLabel() {
+  const t = activeThread();
+  if (t && t.engine && t.model) return `${t.engine} · ${t.model}`;
+  return "select model…";
+}
+
+function renderPicker() {
+  $picker.textContent = "";
+  const btn = document.createElement("button");
+  btn.className = "picker-btn";
+  btn.textContent = (pickerOpen ? "▴ " : "▾ ") + pickerLabel();
+  btn.onclick = () => {
+    pickerOpen = !pickerOpen;
+    if (pickerOpen) fetchCatalog(); // refresh on open — dots are cheap
+    renderPicker();
+  };
+  $picker.append(btn);
+  if (pickerOpen) $picker.append(pickerPanel());
+}
+
+function pickerPanel() {
+  const panel = document.createElement("div");
+  panel.className = "picker-panel";
+
+  if (!catalog) {
+    panel.append(panelNote("engines unavailable"));
+    panel.append(refreshRow());
+    return panel;
+  }
+  if (!activeThread()) {
+    panel.append(panelNote("start a session to pick a model"));
+  }
+
+  for (const e of catalog.engines) {
+    const group = document.createElement("div");
+    group.className = "pgroup";
+
+    const head = document.createElement("div");
+    head.className = "pgroup-head";
+    const name = document.createElement("span");
+    name.textContent = `${e.name}  :${e.port}`;
+    const count = document.createElement("span");
+    count.className = "pgroup-count";
+    count.textContent = e.up ? `${e.models.length} model(s)` : "down";
+    head.append(dot(e.up), name, count);
+    group.append(head);
+
+    if (!e.up) group.append(panelNote("engine stopped — start it to populate"));
+
+    const t = activeThread();
+    for (const m of e.models) {
+      const selected = t && t.engine === e.name && t.model === m.id;
+      const row = document.createElement("div");
+      row.className =
+        "pmodel" +
+        (selected ? " selected" : "") +
+        (e.up ? "" : " disabled");
+      row.title = m.id;
+      row.append(
+        dot(ACTIVE_STATES.includes(m.state)),
+        modelLabel(m.id),
+      );
+      if (selected) {
+        const check = document.createElement("span");
+        check.className = "pmodel-check";
+        check.textContent = "✓";
+        row.append(check);
+      }
+      if (e.up && t) {
+        row.onclick = () => selectModel(e.name, m.id);
+      }
+      group.append(row);
+    }
+    panel.append(group);
+  }
+  panel.append(refreshRow());
+  return panel;
+}
+
+function modelLabel(id) {
+  const s = document.createElement("span");
+  s.className = "pmodel-id";
+  s.textContent = id;
+  return s;
+}
+
+function panelNote(text) {
+  const n = document.createElement("div");
+  n.className = "panel-note";
+  n.textContent = text;
+  return n;
+}
+
+function refreshRow() {
+  const row = document.createElement("div");
+  row.className = "refresh-row";
+  const btn = document.createElement("button");
+  btn.className = "icon-btn";
+  btn.textContent = "⟳ refresh";
+  btn.onclick = () => fetchCatalog();
+  row.append(btn);
+  return row;
+}
+
+function selectModel(engineName, modelId) {
+  const t = activeThread();
+  if (!t) return;
+  t.engine = engineName;
+  t.model = modelId;
+  persistThreads();
+  pickerOpen = false;
+  render();
+}
+
+// Click outside closes the panel.
+document.addEventListener("click", (e) => {
+  if (pickerOpen && !$picker.contains(e.target)) {
+    pickerOpen = false;
+    renderPicker();
+  }
+});
+
 // ── boot ──────────────────────────────────────────────────────────────────
 
 if (!activeThread() && state.threads.length) {
   state.activeId = state.threads[0].id;
 }
 render();
+fetchCatalog();
