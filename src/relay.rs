@@ -331,11 +331,8 @@ fn pump(
                 _ => usize::MAX,
             },
         };
-        if want == 0 {
-            match mode {
-                Mode::Length(_) => return Ok(()),
-                _ => {}
-            }
+        if want == 0 && matches!(mode, Mode::Length(_)) {
+            return Ok(());
         }
         let take = want.min(buf.len());
         match reader.read(&mut buf[..take]) {

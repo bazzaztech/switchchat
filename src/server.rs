@@ -43,9 +43,8 @@ impl Request {
 /// The body (if any) is left for the reader to consume.
 fn parse_request<R: BufRead>(reader: &mut R) -> std::io::Result<Option<Request>> {
     let mut line = String::new();
-    match reader.read_line(&mut line)? {
-        0 => return Ok(None), // clean EOF before any request
-        _ => {}
+    if reader.read_line(&mut line)? == 0 {
+        return Ok(None); // clean EOF before any request
     }
     let mut parts = line.trim_end().splitn(3, ' ');
     let method = parts.next().unwrap_or("").to_string();
