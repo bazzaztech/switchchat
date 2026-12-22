@@ -22,7 +22,8 @@ use serde_json::Value;
 use crate::config::{Config, Engine, ModelSource, expand_tilde};
 
 /// A model's load state (design.md §4.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ModelState {
     /// Splash's currently-served model.
     Served,
@@ -48,10 +49,14 @@ impl ModelState {
 }
 
 /// One model + its resolved state.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ModelInfo {
     pub id: String,
     pub state: ModelState,
+    /// For Splash registry entries: the registry key to swap to (design.md
+    /// §5.1). `None` for api-discovered models.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registry_key: Option<String>,
 }
 
 /// One engine's live status.
@@ -79,7 +84,11 @@ pub fn states_from_api_models(body: &Value) -> Vec<ModelInfo> {
                         Some("loaded") => ModelState::Loaded,
                         _ => ModelState::Cold,
                     };
-                    Some(ModelInfo { id, state })
+                    Some(ModelInfo {
+                        id,
+                        state,
+                        registry_key: None,
+                    })
                 })
                 .collect()
         })
@@ -107,7 +116,11 @@ pub fn states_from_registry(registry: &Value, current: &str) -> Vec<ModelInfo> {
                     } else {
                         ModelState::Registry
                     };
-                    ModelInfo { id, state }
+                    ModelInfo {
+                        id,
+                        state,
+                        registry_key: Some(key.to_string()),
+                    }
                 })
                 .collect()
         })
@@ -221,7 +234,8 @@ mod tests {
             models[0],
             ModelInfo {
                 id: "loaded-model".into(),
-                state: ModelState::Loaded
+                state: ModelState::Loaded,
+                registry_key: None
             }
         );
         assert_eq!(models[1].state, ModelState::Cold); // unloaded → Cold
@@ -255,10 +269,12 @@ mod tests {
             .find(|m| m.state == ModelState::Served)
             .unwrap();
         assert_eq!(served.id, "AtomicChat-Qwen4");
+        assert_eq!(served.registry_key.as_deref(), Some("qwen4"));
 
         // inkling has no served_name → falls back to its model id
         let inkling = models.iter().find(|m| m.id == "local/inkling").unwrap();
         assert_eq!(inkling.state, ModelState::Registry);
+        assert_eq!(inkling.registry_key.as_deref(), Some("inkling"));
         assert_eq!(
             models
                 .iter()

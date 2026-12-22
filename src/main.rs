@@ -7,6 +7,7 @@
 // wired up yet — relaxed until they are, then tightened.
 #![allow(dead_code)]
 
+mod catalog;
 mod config;
 mod engine;
 
@@ -17,10 +18,8 @@ use std::path::PathBuf;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (_command, config_path) = parse_args(&args);
+    let (command, config_path, json) = parse_args(&args);
 
-    // 1.1 smoke: load config + list engines. The real subcommands —
-    // serve / tui / status / ctl — land in 1.4, 2.x, and 4.x.
     let cfg = match config::Config::load(config_path.as_deref()) {
         Ok(c) => c,
         Err(e) => {
@@ -28,21 +27,49 @@ fn main() {
             std::process::exit(1);
         }
     };
-    println!(
-        "switchchat {} — {} engine(s)",
-        env!("CARGO_PKG_VERSION"),
-        cfg.engines.len()
-    );
-    for e in &cfg.engines {
-        let loc = if e.is_local() { "local" } else { "remote" };
-        println!("  {:<8} {:<14} {:>5}  {}", e.short, e.name, e.port, loc);
+
+    // `status` is the only command so far; serve / tui / ctl land in 2.x and 4.x.
+    // No command → status (the sensible default).
+    match command.as_deref() {
+        Some("status") | None => {
+            let catalog = catalog::Catalog::build(&cfg);
+            if json {
+                println!("{}", catalog.to_json());
+            } else {
+                print_status(&catalog);
+            }
+        }
+        Some(other) => {
+            eprintln!("switchchat: unknown command '{other}'");
+            eprintln!("usage: switchchat [status] [--json] [--config <path>]");
+            std::process::exit(2);
+        }
     }
 }
 
-/// Minimal arg parse: an optional subcommand + `--config <path>` / `--config=<path>`.
-fn parse_args(args: &[String]) -> (Option<String>, Option<PathBuf>) {
+/// Human-readable status: one line per engine + its models with state dots.
+fn print_status(catalog: &catalog::Catalog) {
+    for e in &catalog.engines {
+        let edot = if e.up { "●" } else { "○" };
+        let loc = if e.local { "local" } else { "remote" };
+        let summary = if e.up {
+            format!("{} model(s)", e.models.len())
+        } else {
+            "down".to_string()
+        };
+        println!("{edot} {:<14} :{}  {loc}  ({summary})", e.name, e.port);
+        for m in &e.models {
+            let mdot = if m.state.active() { "●" } else { "○" };
+            println!("    {mdot} {:<46} {:?}", m.id, m.state);
+        }
+    }
+}
+
+/// Minimal arg parse: an optional subcommand + `--config <path>` + `--json`.
+fn parse_args(args: &[String]) -> (Option<String>, Option<PathBuf>, bool) {
     let mut command: Option<String> = None;
     let mut config_path: Option<PathBuf> = None;
+    let mut json = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -55,6 +82,7 @@ fn parse_args(args: &[String]) -> (Option<String>, Option<PathBuf>) {
             s if s.starts_with("--config=") => {
                 config_path = Some(PathBuf::from(&s["--config=".len()..]));
             }
+            "--json" => json = true,
             s if !s.starts_with('-') && command.is_none() => {
                 command = Some(s.to_string());
             }
@@ -62,5 +90,5 @@ fn parse_args(args: &[String]) -> (Option<String>, Option<PathBuf>) {
         }
         i += 1;
     }
-    (command, config_path)
+    (command, config_path, json)
 }

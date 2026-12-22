@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `1.4 · switchchat status subcommand`
+**▶ Next up:** `2.1 · HTTP server crate + web skeleton`
 
 ---
 
@@ -42,7 +42,7 @@
   - **Done when:** `cargo test` spins it up; items 2.3 / 2.4 run against it; a cold-load delay can be simulated.
   - **deps:** — (build alongside 1.2)
 
-- [ ] **1.4 · `switchchat status` subcommand**
+- [x] **1.4 · `switchchat status` subcommand**
   - **Do:** wire `engine.rs` into `status` — human-readable + `--json`.
   - **Done when:** `switchchat status` prints each engine's up/down + models against the real engines (or the mock); `--json` emits the catalog shape.
   - **deps:** 1.1, 1.2
