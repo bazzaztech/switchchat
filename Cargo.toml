@@ -1,0 +1,18 @@
+[package]
+name = "switchchat"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "One chat UI for every local inference engine"
+repository = "https://github.com/bazzaztech/switchchat"
+license = "MIT"
+readme = "README.md"
+
+# Dependencies are added as the implementation grows (see docs/design.md).
+# Target: a small, well-known set — ureq, ratatui, serde_json — no framework
+# sprawl, and a sync stack until multi-user ever demands tokio.
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
