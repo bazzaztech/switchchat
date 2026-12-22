@@ -18,7 +18,7 @@ plugins, no upsell.
 
 > **Status:** design phase — no code yet.
 > [`docs/conversation.md`](docs/conversation.md) is the design conversation;
-> [`docs/design.md`](docs/design.md) (in progress) is the specification.
+> [`docs/design.md`](docs/design.md) is the specification.
 
 ## Install
 
