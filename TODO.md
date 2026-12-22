@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `1.1 · engines.json + config module`
+**▶ Next up:** `1.2 · engine module — reachability + model state`
 
 ---
 
@@ -27,7 +27,7 @@
 
 ## Phase 1 — Foundations (config → engine → status)
 
-- [ ] **1.1 · engines.json + config module**
+- [x] **1.1 · engines.json + config module**
   - **Do:** write `engines.json` for the four engines (design.md §3 schema); `config.rs` loads it + the key file + token, with `--config` / `$SWITCHCHAT_CONFIG` precedence.
   - **Done when:** `cargo test` parses it; a test asserts the four engines load with the right ports / hosts / services / model sources.
   - **deps:** —

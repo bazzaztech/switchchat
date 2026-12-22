@@ -1,0 +1,50 @@
+{
+  "listen": "0.0.0.0",
+  "port": 8083,
+  "token_file": "~/.config/switchchat/token",
+  "api_key_file": "~/.config/llama/api-keys",
+  "engines": [
+    {
+      "name": "LLAMA.CPP",
+      "short": "LLAMA",
+      "host": "localhost",
+      "port": 8080,
+      "models": "api",
+      "service": { "launchd": "com.local.llama-server" },
+      "exclusive": true,
+      "log": "~/ai/logs/server.log"
+    },
+    {
+      "name": "LLAMA.PREPROD",
+      "short": "PREPROD",
+      "host": "localhost",
+      "port": 8080,
+      "models": "api",
+      "service": { "launchd": "com.local.llama-preprod" },
+      "exclusive": true,
+      "log": "~/ai/logs/llama-preprod.log"
+    },
+    {
+      "name": "OMLX",
+      "short": "oMLX",
+      "host": "localhost",
+      "port": 8081,
+      "models": "api",
+      "service": { "launchd": "com.local.omlx-server" },
+      "log": "~/ai/logs/omlx.log"
+    },
+    {
+      "name": "SPLASH",
+      "short": "SPLASH",
+      "host": "localhost",
+      "port": 8082,
+      "models": {
+        "file": "~/ai/scripts/splash-models.json",
+        "current_key_file": "~/.config/llama/splash-model"
+      },
+      "service": { "launchd": "com.local.splash-server" },
+      "post_swap": ["~/ai/scripts/splash-sync-pi.py --wait"],
+      "log": "~/ai/logs/splash.log"
+    }
+  ]
+}
