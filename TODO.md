@@ -144,7 +144,7 @@
 |---|---|
 | `engines.json` location | 1.1 |
 | HTTP server crate | 2.1 ✓ — none; `std::net` + thread-per-conn + hand parse; micro-http is a later swap candidate |
-| oMLX resident-model endpoint | open — oMLX → Cold until the admin endpoint is found |
+| oMLX resident-model endpoint | 3.3+ ✓ — `GET /v1/models/status` (public `/v1/` namespace; `loaded`/`is_loading` per model). Found via oMLX's `/openapi.json` during the four-models hunt. Also: `POST /v1/models/{id}/load|unload` — the 4.1/4.5 load story |
 | llama.cpp `status.value` enum | 1.2 ✓ — `loaded` / `unloaded` |
 | token UX / loopback skip | 2.1 ✓ — gate open with no token file; the *browser* token UX (settings drawer, paste, remember) is 3.x |
 | reasoning-effort placement | 3.5 |

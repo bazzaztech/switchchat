@@ -43,6 +43,10 @@ pub struct MockConfig {
     /// produces, and the one that killed the relay's read-based chunk-header
     /// parser (payload swallowed into the size line). Regression coverage.
     pub chunked: bool,
+    /// `GET /v1/models/status` payload (oMLX shape: `{"models": [{"id",
+    /// "loaded", "is_loading"}]}`). `None` → the mock 404s, like an engine
+    /// without the endpoint.
+    pub model_status: Option<Value>,
 }
 
 /// A running mock engine on an ephemeral port. Shuts down on drop.
@@ -148,6 +152,24 @@ fn handle_conn(mut stream: TcpStream, cfg: MockConfig) {
     let route = path.split('?').next().unwrap_or("");
     match (method.as_str(), route) {
         ("GET", "/v1/models") => respond_models(&mut stream, &cfg),
+        ("GET", "/v1/models/status") => match &cfg.model_status {
+            Some(body) => {
+                let text = body.to_string();
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    text.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(text.as_bytes());
+                let _ = stream.flush();
+            }
+            None => {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                let _ = stream.flush();
+            }
+        },
         ("POST", "/v1/chat/completions") => respond_chat(&mut stream, &cfg),
         _ => {
             let _ = stream.write_all(

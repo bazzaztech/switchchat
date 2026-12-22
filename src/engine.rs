@@ -95,6 +95,35 @@ pub fn states_from_api_models(body: &Value) -> Vec<ModelInfo> {
         .unwrap_or_default()
 }
 
+/// Overlay an engine's `GET /v1/models/status` report (oMLX shape: a
+/// `models` array with `loaded` / `is_loading` booleans) onto API-discovered
+/// states. Only `Cold` entries are ever upgraded — an engine that already
+/// reports richer states (the router's `status.value`, Splash's served) keeps
+/// them. Loaded — or actively loading — entries become `Resident` (design
+/// §4.2: oMLX's LRU-cache state). Closes the oMLX open question: the admin
+/// endpoint lives in the public `/v1/` namespace.
+pub fn overlay_api_status(mut models: Vec<ModelInfo>, status: &Value) -> Vec<ModelInfo> {
+    let Some(entries) = status.get("models").and_then(Value::as_array) else {
+        return models;
+    };
+    for m in &mut models {
+        if m.state != ModelState::Cold {
+            continue;
+        }
+        let resident = entries.iter().any(|e| {
+            e.get("id").and_then(Value::as_str) == Some(m.id.as_str())
+                && (e.get("loaded").and_then(Value::as_bool).unwrap_or(false)
+                    || e.get("is_loading")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false))
+        });
+        if resident {
+            m.state = ModelState::Resident;
+        }
+    }
+    models
+}
+
 /// Resolve states from a Splash registry: the current key is `Served`, the rest
 /// are `Registry` (swap candidates). design.md §4.2 / §4.3.
 pub fn states_from_registry(registry: &Value, current: &str) -> Vec<ModelInfo> {
@@ -151,10 +180,21 @@ pub fn resolve_current_key(current_key_file: &Option<String>, registry: &Value) 
 pub fn probe(engine: &Engine, key: Option<&str>) -> EngineStatus {
     let (up, body) = fetch_models(engine, key);
     let models = match &engine.models {
-        ModelSource::Api(_) => body
-            .as_ref()
-            .map(states_from_api_models)
-            .unwrap_or_default(),
+        ModelSource::Api(_) => {
+            let mut models = body
+                .as_ref()
+                .map(states_from_api_models)
+                .unwrap_or_default();
+            // Engines that report load state (oMLX's /v1/models/status)
+            // refine the cold guesses. Absent endpoint → no-op. Skipped
+            // when the engine is down — no second timeout per dead engine.
+            if up {
+                if let Some(status) = fetch_model_status(engine, key) {
+                    models = overlay_api_status(models, &status);
+                }
+            }
+            models
+        }
         ModelSource::Registry {
             file,
             current_key_file,
@@ -181,7 +221,18 @@ pub fn probe_all(cfg: &Config) -> Vec<EngineStatus> {
 /// (even non-200); `body` is the parsed JSON when 200. A transport failure
 /// (refused / timeout / DNS) → `(false, None)`.
 fn fetch_models(engine: &Engine, key: Option<&str>) -> (bool, Option<Value>) {
-    let url = format!("{}/v1/models", engine.base_url());
+    call_json(engine, key, "/v1/models").unwrap_or((false, None))
+}
+
+/// `GET /v1/models/status` — oMLX's load-state report. `None` when the engine
+/// doesn't expose it (404), is down, or answers with junk.
+fn fetch_model_status(engine: &Engine, key: Option<&str>) -> Option<Value> {
+    let (up, body) = call_json(engine, key, "/v1/models/status")?;
+    if up { body } else { None }
+}
+
+fn call_json(engine: &Engine, key: Option<&str>, path: &str) -> Option<(bool, Option<Value>)> {
+    let url = format!("{}{path}", engine.base_url());
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(2))
         .timeout_read(Duration::from_secs(3))
@@ -199,12 +250,12 @@ fn fetch_models(engine: &Engine, key: Option<&str>) -> (bool, Option<Value>) {
             } else {
                 None
             };
-            (true, body)
+            Some((true, body))
         }
-        // responded with status >= 400 (e.g. 401) — up, but no catalog
-        Err(ureq::Error::Status(_, _)) => (true, None),
+        // responded with status >= 400 (e.g. 401) — up, but no body
+        Err(ureq::Error::Status(_, _)) => Some((true, None)),
         // transport failure — down
-        Err(_) => (false, None),
+        Err(_) => None,
     }
 }
 
@@ -247,8 +298,75 @@ mod tests {
         let body = json!({ "data": [ { "id": "mlx-model" } ] });
         let models = states_from_api_models(&body);
         assert_eq!(models.len(), 1);
-        // no status.value → Cold until the admin endpoint refines it
+        // no status.value → Cold; the /v1/models/status overlay refines it
         assert_eq!(models[0].state, ModelState::Cold);
+    }
+
+    #[test]
+    fn status_overlay_upgrades_cold_only() {
+        let body = json!({
+            "data": [
+                { "id": "a" },
+                { "id": "b" },
+                { "id": "c", "status": { "value": "loaded" } },
+                { "id": "d" }
+            ]
+        });
+        let models = states_from_api_models(&body);
+        let status = json!({
+            "loaded_count": 2,
+            "models": [
+                { "id": "a", "loaded": true, "is_loading": false },
+                { "id": "b", "loaded": false, "is_loading": true },
+                { "id": "c", "loaded": true, "is_loading": false },
+                { "id": "absent-in-status" }
+            ]
+        });
+        let out = overlay_api_status(models, &status);
+        assert_eq!(out[0].state, ModelState::Resident); // loaded
+        assert_eq!(out[1].state, ModelState::Resident); // is_loading counts
+        assert_eq!(out[2].state, ModelState::Loaded); // richer state kept
+        assert_eq!(out[3].state, ModelState::Cold); // not in the report
+
+        // junk / absent shapes are no-ops
+        assert_eq!(overlay_api_status(vec![], &status).len(), 0);
+        let one = states_from_api_models(&json!({"data":[{"id":"a"}]}));
+        assert_eq!(
+            overlay_api_status(one, &json!({}))[0].state,
+            ModelState::Cold
+        );
+    }
+
+    /// Wire test: a mock engine that serves /v1/models/status refines its
+    /// catalog through the real probe path (key injected, JSON parsed).
+    #[test]
+    fn probe_applies_the_status_overlay() {
+        use crate::config::{Engine, ModelSource, Service};
+        use crate::mock::{MockConfig, MockEngine};
+
+        let mock = MockEngine::start(MockConfig {
+            models: vec![json!({"id": "mlx-model"})],
+            model_status: Some(json!({
+                "models": [{ "id": "mlx-model", "loaded": true, "is_loading": false }]
+            })),
+            ..Default::default()
+        });
+        let addr = mock.base_url().trim_start_matches("http://").to_string();
+        let (host, port) = addr.split_once(':').unwrap();
+        let engine = Engine {
+            name: "OMLX".into(),
+            short: "o".into(),
+            host: host.into(),
+            port: port.parse().unwrap(),
+            models: ModelSource::Api("/v1/models".into()),
+            service: Service::default(),
+            log: None,
+            post_swap: vec![],
+        };
+        let status = crate::engine::probe(&engine, Some("test-key"));
+        assert!(status.up);
+        assert_eq!(status.models.len(), 1);
+        assert_eq!(status.models[0].state, ModelState::Resident);
     }
 
     #[test]
