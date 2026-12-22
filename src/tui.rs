@@ -396,7 +396,7 @@ fn ui(f: &mut Frame<'_>, app: &App) {
     f.render_widget(
         Paragraph::new(vec![
             Line::from(Span::styled(
-                " j/k move · s start · x stop · r restart",
+                " j/k or ↑/↓ move · s start · x stop · r restart",
                 dim,
             )),
             Line::from(Span::styled(" l load · u unload · w swap (registry)", dim)),
@@ -578,6 +578,11 @@ mod tests {
         let mut app = App::new(engines());
         assert_eq!(app.cursor, 0);
         handle_key(&mut app, key(KeyCode::Char('k'))); // past the top
+        assert_eq!(app.cursor, 0);
+        // arrows move too — the binding and the legend agree
+        handle_key(&mut app, key(KeyCode::Down));
+        assert_eq!(app.cursor, 1);
+        handle_key(&mut app, key(KeyCode::Up));
         assert_eq!(app.cursor, 0);
         for _ in 0..20 {
             handle_key(&mut app, key(KeyCode::Char('j')));
