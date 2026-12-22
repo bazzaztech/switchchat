@@ -266,6 +266,7 @@ document.getElementById("theme-toggle").onclick = () => {
 
 const $picker = document.getElementById("picker");
 let catalog = null; // last /api/engines payload
+let catalogError = null; // "unauthorized" / "error NNN" / null
 let pickerOpen = false;
 
 const ACTIVE_STATES = ["served", "loaded", "resident"];
@@ -282,6 +283,7 @@ async function fetchCatalog(retryOn401 = true) {
     res = await fetch("/api/engines", { headers: authHeaders() });
   } catch {
     catalog = null;
+    catalogError = "server unreachable";
     renderPicker();
     return;
   }
@@ -295,10 +297,15 @@ async function fetchCatalog(retryOn401 = true) {
   }
   if (!res.ok) {
     catalog = null;
+    catalogError =
+      res.status === 401
+        ? "unauthorized — ⟳ refresh to re-enter the token"
+        : `error ${res.status}`;
     renderPicker();
     return;
   }
   catalog = await res.json();
+  catalogError = null;
   renderPicker();
 }
 
@@ -319,7 +326,11 @@ function renderPicker() {
   const btn = document.createElement("button");
   btn.className = "picker-btn";
   btn.textContent = (pickerOpen ? "▴ " : "▾ ") + pickerLabel();
-  btn.onclick = () => {
+  btn.onclick = (e) => {
+    // stopPropagation: renderPicker() below replaces this button, so the
+    // click would bubble to the document listener with a *detached* target —
+    // contains() fails, and the panel closes the instant it opens.
+    e.stopPropagation();
     pickerOpen = !pickerOpen;
     if (pickerOpen) fetchCatalog(); // refresh on open — dots are cheap
     renderPicker();
@@ -333,7 +344,7 @@ function pickerPanel() {
   panel.className = "picker-panel";
 
   if (!catalog) {
-    panel.append(panelNote("engines unavailable"));
+    panel.append(panelNote(catalogError || "engines unavailable"));
     panel.append(refreshRow());
     return panel;
   }
@@ -407,7 +418,10 @@ function refreshRow() {
   const btn = document.createElement("button");
   btn.className = "icon-btn";
   btn.textContent = "⟳ refresh";
-  btn.onclick = () => fetchCatalog();
+  btn.onclick = (e) => {
+    e.stopPropagation(); // same detached-target trap as the picker button
+    fetchCatalog();
+  };
   row.append(btn);
   return row;
 }
