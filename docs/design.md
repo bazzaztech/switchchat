@@ -94,10 +94,26 @@ browser; switchchat injects it upstream (§7).
 
 ### 2.2 The sync stack
 
-Client: **ureq** (blocking HTTP). Server: a small **sync HTTP server** (thread per
-request) — `tiny_http` / `micro-http`, or a hand-rolled `TcpListener` loop if a
-crate fights us; **confirm the pick at build time**. TUI: **ratatui**. Serialization:
-**serde_json**. No tokio, no axum.
+Two HTTP roles, two libraries — the gap worth naming: **ureq is a *client*** (how
+switchchat *calls* the engines), but switchchat must also *be a server* (accept the
+browser, serve `index.html`, route `/api/*`, stream SSE responses). A sync stack
+needs a separate choice for the server side:
+
+| Option | What it is | Tradeoff |
+|---|---|---|
+| `micro-http` | small, modern, sync HTTP/1.1 server | less code, HTTP correctness for free; one dep; younger crate |
+| `tiny_http` | the classic sync server, thread-per-request | battle-tested but old / lightly maintained |
+| hand-rolled `TcpListener` | write HTTP/1.1 yourself (~200 lines here) | zero deps, full control; you own the edge cases |
+
+The edge cases a crate buys: **chunked transfer encoding** (SSE streams an unknown
+length — chunked framing or close-delimiting), **keep-alive**, header parsing. A
+hand-rolled server writes that framing itself. The "few crates, no sprawl" rule is
+about *dozens of transitive deps*, not literally zero — one small server crate is
+fine. **Lean:** `micro-http`, to spend time on the chat rather than HTTP framing;
+hand-roll only for the zero-dep, learn-it-all route (defensible for a surface this
+small, with a known browser client). **Build-time pick.**
+
+TUI: **ratatui**. Serialization: **serde_json**. No tokio, no axum.
 
 Rationale: the workload is an I/O-bound relay for one user — one stream at a time,
 thread-per-request is ample, and a sync stack is friendlier to a first Rust project.
@@ -440,13 +456,16 @@ POST /api/chat:
 
   upstream = ureq::post(base + "/v1/chat/completions")
                .set("Authorization", "Bearer <api_key>")
-               .send_json(body)                 // connect timeout ~10s; NO read timeout
+               .send_json(body)                 // connect timeout ~10s
   respond 200, Content-Type: text/event-stream, Cache-Control: no-cache
 
   loop:
-    chunk = upstream.read_chunk()               // blocking; first byte may take minutes (cold load)
+    chunk = upstream.read_chunk(timeout: 1–2s)  // short timeout, POLLED — not a hard read limit
+    if timed out:
+        if downstream_disconnected(): break     // stop during a cold load (§Abort)
+        else: continue                          // still patient — keep waiting for the engine
     if eof or chunk == "[DONE]": break
-    downstream.write(chunk)
+    downstream.write(chunk)                     // EPIPE here ⇒ the browser stopped us (§Abort)
     downstream.flush()                          // flush per chunk — no buffering
 ```
 
@@ -463,14 +482,35 @@ POST /api/chat:
 
 ### Abort, backpressure, timeouts
 
-- **Abort** (user hits stop): the browser disconnects → the next `downstream.write`
-  fails (broken pipe) → the loop breaks → the upstream response is dropped → the
-  engine's connection closes. No special cancellation plumbing.
+**Abort (user hits stop) = broken pipe.** No cancel channel, no shared flag, no
+registry of in-flight streams. The cascade runs backward through all three hops on a
+single OS error:
+
+1. Browser `abort()`s the fetch → the browser↔switchchat connection closes.
+2. The relay's next `downstream.write(chunk)` hits a closed socket → **EPIPE /
+   broken pipe**.
+3. The write error breaks the loop → the upstream `ureq` response goes out of scope
+   → switchchat↔engine closes.
+4. The engine notices the client disconnect (llama.cpp checks during generation) and
+   **stops generating.**
+
+The failed write *is* the cancel signal — delivered by the write the relay was
+already going to do. This is how every streaming proxy works.
+
+**The cold-load wrinkle.** If stop arrives while the relay is **blocked on
+`upstream.read_chunk()`** (engine cold-loading, sending nothing), no write has been
+attempted, so no broken pipe surfaces — the relay wouldn't notice the browser is gone
+until the engine's first byte. Resolution: the **polled read** in the algorithm above
+— read with a short (1–2s) timeout, and on timeout probe whether the downstream is
+still alive; break if the browser disconnected, keep waiting otherwise. That gives
+**both** properties: patience through a multi-minute cold load *and* abortability
+between chunks.
+
 - **Backpressure**: a slow browser blocks `downstream.write` → the relay stops reading
   upstream → TCP backpressure reaches the engine. No unbounded buffer.
-- **Timeouts**: a **connect** timeout upstream (~10s), but **no first-byte / read
-  timeout** — a cold router load can stall the first byte for minutes. The UI shows
-  a "loading…" state until the first chunk; the relay stays patient.
+- **Timeouts**: a **connect** timeout upstream (~10s); reads are **polled**, not
+  hard-timed-out, so a cold router load can stall the first byte for minutes without
+  tripping a deadline. The UI shows a "loading…" state until the first chunk.
 
 ### The async escape hatch
 
@@ -529,14 +569,20 @@ any LAN browser can reach it; a **shared token** is the gate.
 - **Release** — GitHub Actions on `v*` tags (later; `main`-only for now).
 - **Frontend embedding** — `web/` is embedded into the binary at build
   (`include_str!` / `rust-embed`), so `serve` needs no files on disk.
-- **Tests**:
-  - *unit* — `engines.json` parsing + precedence; catalog merge + state resolution;
-    the SSE parser (shared logic with the frontend, or a Rust SSE module).
-  - *harness* — a **mock engine** (a tiny std `TcpListener` speaking `/v1/models` +
-    `/v1/chat/completions`) to exercise the relay, abort, and backpressure without a
-    real model.
-  - *control* — launchd calls behind a trait so `ctl`/swap can be tested against a
-    fake controller.
+- **Tests — everything is mock-tested.** No test requires a real model or a real
+  launchd; every module has a fake behind it:
+  - **mock engine** — a tiny std `TcpListener` speaking `/v1/models` +
+    `/v1/chat/completions` (canned SSE including `reasoning_content`, `timings`,
+    `[DONE]`, and a configurable cold-load delay) to exercise the **relay**, **abort**
+    (drop the downstream mid-stream), and **backpressure** end to end.
+  - **fake controller** — the launchd/systemd calls behind a `Controller` trait, so
+    **control** (start/stop/restart/swap, port contention, the waited-for timeout) is
+    tested against a stub that records calls and returns canned pids / exit codes.
+  - **fixtures** — `engines.json` parsing + precedence, and **catalog merge + state
+    resolution** (served / loaded / resident / cold / registry), against canned
+    `/v1/models` responses per engine.
+  - **SSE parser** — the event-splitting / `delta` parsing tested directly (the logic
+    the frontend mirrors), including a malformed-chunk case.
 
 ---
 
