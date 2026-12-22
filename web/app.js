@@ -260,6 +260,15 @@ function renderMessage(m, isLast, i) {
       msgAction(m, i, btn.dataset.act, btn);
     };
   });
+  wrap.querySelectorAll(".code-copy").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const code = btn.closest(".code-block").querySelector("code");
+      copyText(code.textContent);
+      btn.innerHTML = ICONS.check;
+      setTimeout(() => (btn.innerHTML = ICONS.copy), 1200);
+    };
+  });
   const head = wrap.querySelector(".thinking-head");
   if (head) {
     head.onclick = () => {
@@ -285,6 +294,27 @@ const ICONS = {
   regen: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>`,
   check: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
 };
+
+// Code-block chrome — the llama.cpp webui's vocabulary: a header with the
+// language label and a copy button. The copy path is the message's own;
+// while a stream is live the button is disabled ("Code incomplete" — copy
+// is offered when the code is whole).
+marked.use({
+  renderer: {
+    code({ text, lang }) {
+      const language = (lang || "").trim().split(/\s/)[0];
+      return (
+        `<div class="code-block">` +
+        `<div class="code-head">` +
+        `<span class="code-lang">${esc(language || "code")}</span>` +
+        `<button class="msg-act code-copy" title="Copy code">${ICONS.copy}</button>` +
+        `</div>` +
+        `<pre><code${language ? ` class="language-${esc(language)}"` : ""}>${esc(text)}</code></pre>` +
+        `</div>`
+      );
+    },
+  },
+});
 
 let editing = null; // the message under edit (identity, not index)
 
@@ -466,7 +496,7 @@ async function send() {
     t.title = text.slice(0, 48) + (text.length > 48 ? "…" : "");
   }
   $input.value = "";
-  autosize();
+  updatePasteChip(); // clears any paste chip (and autosizes)
   dispatch(t);
 }
 
@@ -632,7 +662,12 @@ function scheduleStreamRender() {
 function renderStream() {
   if (!streamNode) streamNode = $messages.lastElementChild;
   if (!streamNode || !streamMsg) return;
-  streamNode.innerHTML = msgHTML(streamMsg, false);
+  streamNode.innerHTML = msgHTML(streamMsg, false, { streaming: true });
+  // Code in flight is code incomplete — copy waits for the stream.
+  streamNode.querySelectorAll(".code-copy").forEach((b) => {
+    b.disabled = true;
+    b.title = "Code incomplete";
+  });
   const head = streamNode.querySelector(".thinking-head");
   if (head) {
     head.onclick = () => {
@@ -671,6 +706,58 @@ function autosize() {
   $input.style.height = "auto";
   $input.style.height = Math.min($input.scrollHeight, window.innerHeight * 0.4) + "px";
 }
+
+// ── the paste chip ───────────────────────────────────────────────────────
+//
+// Paste more than a threshold and the composer stops flooding: the text
+// stays whole (the send path never changes — this is display-only) but the
+// input collapses to one line behind a chip that counts the characters and
+// toggles expand/collapse. llama.cpp's pasteLongTextToFileLen, minus the
+// attachment plumbing we don't have.
+
+const PASTE_COLLAPSE_LEN = 600;
+let pasteCollapsed = false;
+const $composerWrap = document.getElementById("composer-wrap");
+
+function updatePasteChip() {
+  const len = $input.value.length;
+  let chip = document.getElementById("paste-chip");
+  if (len <= PASTE_COLLAPSE_LEN) {
+    pasteCollapsed = false;
+    if (chip) chip.remove();
+    $input.classList.remove("pasted");
+    autosize();
+    return;
+  }
+  if (!chip) {
+    chip = document.createElement("div");
+    chip.id = "paste-chip";
+    $composerWrap.insertBefore(chip, $composerWrap.firstChild);
+    chip.addEventListener("click", (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      pasteCollapsed = btn.dataset.act === "collapse";
+      updatePasteChip();
+    });
+  }
+  chip.innerHTML =
+    `<span>📎 pasted text · ${len} chars</span>` +
+    (pasteCollapsed
+      ? `<button data-act="expand">expand</button>`
+      : `<button data-act="collapse">collapse</button>`);
+  $input.classList.toggle("pasted", pasteCollapsed);
+  autosize();
+}
+
+$input.addEventListener("paste", (e) => {
+  const cd = e.clipboardData || window.clipboardData;
+  const text = cd ? cd.getData("text") : "";
+  if (text.length > PASTE_COLLAPSE_LEN) {
+    pasteCollapsed = true;
+    requestAnimationFrame(updatePasteChip); // after the paste lands
+  }
+});
+$input.addEventListener("input", updatePasteChip);
 
 $input.addEventListener("input", autosize);
 $input.addEventListener("keydown", (e) => {

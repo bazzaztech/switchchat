@@ -386,7 +386,8 @@ html, body {
 #composer-wrap {
   padding: 8px 18px 18px;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
 }
 
 #composer {
@@ -671,4 +672,68 @@ html, body {
 #set-engines.busy .op-btn {
   opacity: 0.45;
   pointer-events: none;
+}
+
+/* ── code-block chrome (llama.cpp webui vocabulary) ────────
+   A header with the language label + a copy button; the wrapper carries
+   the border, the pre inside goes flush. Copy is disabled while a stream
+   is live — "Code incomplete". */
+
+.code-block {
+  margin: 10px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg2);
+}
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 10px;
+  background: var(--bg3);
+  border-bottom: 1px solid var(--border);
+}
+.code-lang {
+  font-size: 11px;
+  color: var(--fg-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.code-block pre {
+  margin: 0;
+  border: none;
+  border-radius: 0;
+}
+.msg-act:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.msg-act:disabled:hover {
+  color: var(--fg-dim);
+}
+
+/* ── the paste chip ─────────────────────────────────────── */
+
+#input.pasted {
+  max-height: 1.6em;
+  overflow: hidden;
+}
+#paste-chip {
+  width: 100%;
+  max-width: 70rem;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--fg-dim);
+  padding: 2px 6px 6px;
+}
+#paste-chip button {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
 }

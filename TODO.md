@@ -154,4 +154,4 @@
 | llama.cpp `status.value` enum | 1.2 ✓ — `loaded` / `unloaded` |
 | token UX / loopback skip | 2.1 ✓ — gate open with no token file; the *browser* token UX (settings drawer, paste, remember) is 3.x |
 | reasoning-effort placement | 3.5 ✓ — global in the settings drawer, sent per request; per-thread override is a later refinement |
-| code highlighting lib | 3.3 |
+| code highlighting lib | 3.3 ✓ chrome / hljs optional — the llama.cpp webui answer landed: code blocks get the header + language label + copy button (+ "Code incomplete" while streaming); hljs stays garnish-tier if ever missed |

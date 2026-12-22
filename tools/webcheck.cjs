@@ -252,10 +252,59 @@ async function main() {
     "copy flashes a check icon",
     copyBtn.innerHTML !== copyBefore && copyBtn.innerHTML.includes("M20 6"),
   );
+
+  // 5c. Code-block chrome + the paste chip + the delete-pair splice.
+  // (The seed pushes from this side — an eval'd template literal would
+  // eat the content's newlines before the inner string ever sees them.)
+  const codeThread = w.eval("state.threads[0]");
+  codeThread.messages.push({
+    role: "assistant",
+    ts: 3,
+    engine: "LLAMA.CPP",
+    model: "X",
+    content: "before\n\n```python\nprint('hi')\n```\n",
+  });
+  w.eval("render()");
+  const codeBlock = d.querySelector(".code-block");
+  check("code block gets chrome", !!codeBlock);
+  check(
+    "language label",
+    codeBlock && codeBlock.querySelector(".code-lang").textContent === "python",
+    codeBlock ? codeBlock.querySelector(".code-lang").textContent : "none",
+  );
+  const codeCopy = codeBlock && codeBlock.querySelector(".code-copy");
+  check("code copy button", !!codeCopy);
+  if (codeCopy) {
+    const cbBefore = codeCopy.innerHTML;
+    codeCopy.click();
+    check(
+      "code copy flashes a check",
+      codeCopy.innerHTML !== cbBefore && codeCopy.innerHTML.includes("M20 6"),
+    );
+  }
+  // The paste chip: seed a long value and run the updater (jsdom can't
+  // fire a real paste — the handler's rAF path needs a clipboard event).
+  d.getElementById("input").value = "x".repeat(700);
+  w.eval("pasteCollapsed = true; updatePasteChip()");
+  const chip = d.getElementById("paste-chip");
+  check("paste chip appears", !!chip);
+  check(
+    "chip collapses the input",
+    d.getElementById("input").classList.contains("pasted"),
+  );
+  chip.querySelector('[data-act="expand"]').click();
+  check(
+    "expand restores the input",
+    !d.getElementById("input").classList.contains("pasted"),
+  );
+  d.getElementById("input").value = "";
+  w.eval("updatePasteChip()");
+  check("chip clears below threshold", d.getElementById("paste-chip") === null);
+  // Delete: the user message and its reply go; the code message stays.
   w.eval(`msgAction(state.threads[0].messages[0], 0, "delete")`);
   check(
     "delete removes the user message and its reply",
-    d.querySelectorAll(".msg").length === 0,
+    d.querySelectorAll(".msg").length === 1,
     String(d.querySelectorAll(".msg").length),
   );
 
