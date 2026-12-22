@@ -37,6 +37,12 @@ pub struct MockConfig {
     pub cold_load: Duration,
     /// Sleep between SSE events (abort / backpressure timing).
     pub chunk_delay: Duration,
+    /// Answer `POST /v1/chat/completions` with `Transfer-Encoding: chunked`
+    /// instead of close-delimited — and in a **single write**, head and all.
+    /// That single segment is the pattern a fast llama.cpp router actually
+    /// produces, and the one that killed the relay's read-based chunk-header
+    /// parser (payload swallowed into the size line). Regression coverage.
+    pub chunked: bool,
 }
 
 /// A running mock engine on an ephemeral port. Shuts down on drop.
@@ -166,6 +172,10 @@ fn respond_models(stream: &mut TcpStream, cfg: &MockConfig) {
 }
 
 fn respond_chat(stream: &mut TcpStream, cfg: &MockConfig) {
+    if cfg.chunked {
+        respond_chat_chunked(stream, cfg);
+        return;
+    }
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
     if stream.write_all(head.as_bytes()).is_err() {
         return;
@@ -211,6 +221,46 @@ fn respond_chat(stream: &mut TcpStream, cfg: &MockConfig) {
     }
 
     let _ = stream.write_all(b"data: [DONE]\n\n");
+    let _ = stream.flush();
+}
+
+/// Chunked variant: every event framed as a chunk, and the whole response
+/// (head + chunks + terminator) in ONE write — the single-segment burst a
+/// fast router produces.
+fn respond_chat_chunked(stream: &mut TcpStream, cfg: &MockConfig) {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+    );
+    let mut frame = |event: &str, out: &mut Vec<u8>| {
+        out.extend_from_slice(format!("{:x}\r\n{event}\r\n", event.len()).as_bytes());
+    };
+
+    for delta in &cfg.deltas {
+        let chunk = json!({
+            "id": "chatcmpl-mock",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": "mock",
+            "choices": [{ "index": 0, "delta": delta, "finish_reason": null }]
+        });
+        frame(&format!("data: {chunk}\n\n"), &mut out);
+    }
+    if let Some(timings) = &cfg.timings {
+        let chunk = json!({
+            "id": "chatcmpl-mock",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": "mock",
+            "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }],
+            "timings": timings
+        });
+        frame(&format!("data: {chunk}\n\n"), &mut out);
+    }
+    frame("data: [DONE]\n\n", &mut out);
+    out.extend_from_slice(b"0\r\n\r\n");
+
+    let _ = stream.write_all(&out); // one segment, head included
     let _ = stream.flush();
 }
 

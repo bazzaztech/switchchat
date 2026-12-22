@@ -266,7 +266,11 @@ fn chat_inner(cfg: &Config, out: &mut TcpStream, body: &[u8]) {
     } else {
         Mode::Eof
     };
-    let _ = pump(&mut reader, out, mode, &mut alive);
+    // Never swallow a pump error silently again — a dead stream with no
+    // log line is how the chunked-header bug hid in production.
+    if let Err(e) = pump(&mut reader, out, mode, &mut alive) {
+        eprintln!("switchchat: relay pump ({engine_name}): {e}");
+    }
 }
 
 /// Ferry bytes upstream → downstream until end-of-stream, downstream death, or
@@ -288,14 +292,15 @@ fn pump(
 
     loop {
         // Chunk header line (hex size, extensions and CRLFs stripped).
+        // read_until — not read — because a raw read returns arbitrary
+        // segments: a fast engine answers head+chunk+chunk in one burst,
+        // and a read-based "line" swallows payload into the size parse.
         if matches!(chunk, Some(0)) {
-            let mut line = Vec::new();
+            let mut line: Vec<u8> = Vec::new();
             loop {
-                let mut tmp = [0u8; 64];
-                match reader.read(&mut tmp) {
+                match reader.read_until(b'\n', &mut line) {
                     Ok(0) => return Ok(()), // EOF mid-framing
-                    Ok(n) => {
-                        line.extend_from_slice(&tmp[..n]);
+                    Ok(_) => {
                         if line.ends_with(b"\n") {
                             break;
                         }
@@ -304,6 +309,7 @@ fn pump(
                         if !alive() {
                             return Ok(());
                         }
+                        // read_until keeps its partial data across ticks
                     }
                     Err(e) => return Err(e),
                 }

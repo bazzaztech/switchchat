@@ -465,6 +465,30 @@ mod tests {
             timings: Some(serde_json::json!({"predicted_per_second": 42.0})),
             ..Default::default()
         });
+        relay_full_stream_assertions(mock);
+    }
+
+    /// Chunked transfer-encoding, head + chunks in one write — the single
+    /// segment a fast llama.cpp router produces. Regression: the relay's
+    /// chunk-header parser used raw `read`, so the payload got swallowed
+    /// into the size line and the stream died silently in ~0.2s.
+    #[test]
+    fn chat_streams_a_chunked_stream() {
+        let mock = MockEngine::start(MockConfig {
+            models: vec![serde_json::json!({"id": "mock-model"})],
+            deltas: vec![
+                serde_json::json!({"reasoning_content": "hmm "}),
+                serde_json::json!({"content": "hello "}),
+                serde_json::json!({"content": "world"}),
+            ],
+            timings: Some(serde_json::json!({"predicted_per_second": 42.0})),
+            chunked: true,
+            ..Default::default()
+        });
+        relay_full_stream_assertions(mock);
+    }
+
+    fn relay_full_stream_assertions(mock: MockEngine) {
         let (cfg, _dir) = test_config(Some(&mock));
         let server = start(cfg, TcpListener::bind("127.0.0.1:0").unwrap());
 
