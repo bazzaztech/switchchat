@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `1.3 · mock engine (test harness)`
+**▶ Next up:** `1.4 · switchchat status subcommand`
 
 ---
 
@@ -37,7 +37,7 @@
   - **Done when:** unit tests resolve state from canned `/v1/models` fixtures (router `status.value`, splash registry, oMLX); the state machine is covered.
   - **deps:** 1.1
 
-- [ ] **1.3 · mock engine (test harness)**
+- [x] **1.3 · mock engine (test harness)**
   - **Do:** a tiny `std::net::TcpListener` speaking `/v1/models` + `/v1/chat/completions` — canned SSE (`reasoning_content`, `content`, `timings`, `[DONE]`) + a configurable cold-load delay (design.md §9).
   - **Done when:** `cargo test` spins it up; items 2.3 / 2.4 run against it; a cold-load delay can be simulated.
   - **deps:** — (build alongside 1.2)

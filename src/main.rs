@@ -10,6 +10,9 @@
 mod config;
 mod engine;
 
+#[cfg(test)]
+mod mock;
+
 use std::path::PathBuf;
 
 fn main() {
