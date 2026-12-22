@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `3.1 · page shell + sessions sidebar`
+**▶ Next up:** `3.2 · catalog picker`
 
 ---
 
@@ -79,10 +79,11 @@
 
 ## Phase 3 — The frontend (the UI)
 
-- [ ] **3.1 · page shell + sessions sidebar**
+- [x] **3.1 · page shell + sessions sidebar**
   - **Do:** `web/index.html` — llama.cpp-webui-shaped shell (sidebar / top bar / chat column), sessions in localStorage (design.md §4.7), vendored `marked`.
   - **Done when:** the page loads; a session can be created / renamed / deleted and survives reload.
   - **deps:** 2.1
+  - **✓ 2026-06-11** — `web/{index.html,style.css,app.js}` + vendored `marked@15.0.12` (40 KB, the only vendored file). Shell: sidebar (sessions: new / rename / delete / select) · top bar (title, picker slot, gear slot) · chat column (messages, composer with Enter-to-send + autosize). Sessions + settings in localStorage per §4.7; dark/light theme toggle. Send appends a marked-rendered exchange with a stub reply (3.3 replaces it). Server serves the four embedded assets; all public.
 
 - [ ] **3.2 · catalog picker**
   - **Do:** grouped engine + model picker with state dots (`●` / `○`), refreshed from `/api/engines`; selection is inert.

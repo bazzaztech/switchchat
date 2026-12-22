@@ -21,6 +21,20 @@ use crate::config::Config;
 use crate::relay;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
+const STYLE_CSS: &str = include_str!("../web/style.css");
+const APP_JS: &str = include_str!("../web/app.js");
+const MARKED_JS: &[u8] = include_bytes!("../web/marked.min.js");
+
+/// Static assets embedded at compile time: path → (content type, bytes).
+fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
+    match path {
+        "/" | "/index.html" => Some(("text/html; charset=utf-8", INDEX_HTML.as_bytes())),
+        "/style.css" => Some(("text/css; charset=utf-8", STYLE_CSS.as_bytes())),
+        "/app.js" => Some(("application/javascript; charset=utf-8", APP_JS.as_bytes())),
+        "/marked.min.js" => Some(("application/javascript; charset=utf-8", MARKED_JS)),
+        _ => None,
+    }
+}
 
 /// An accepted-and-parsed HTTP request. Only what we need.
 struct Request {
@@ -109,14 +123,11 @@ fn route(stream: &mut TcpStream, cfg: &Config) {
 
     // The UI itself is public: it's inert bytes. Everything under /api is
     // gated on the shared token.
-    if req.method == "GET" && (req.target == "/" || req.target == "/index.html") {
-        respond(
-            stream,
-            "200 OK",
-            "text/html; charset=utf-8",
-            INDEX_HTML.as_bytes(),
-        );
-        return;
+    if req.method == "GET" {
+        if let Some((ctype, bytes)) = asset(&req.target) {
+            respond(stream, "200 OK", ctype, bytes);
+            return;
+        }
     }
 
     // The UI itself is public: it's inert bytes. Everything under /api is
@@ -354,6 +365,12 @@ mod tests {
         let (status, body) = get(server.port(), "/", None);
         assert_eq!(status, 200);
         assert!(body.contains("<!doctype html>"));
+
+        // Every embedded asset answers without a token.
+        for path in ["/style.css", "/app.js", "/marked.min.js"] {
+            let (status, _) = get(server.port(), path, None);
+            assert_eq!(status, 200, "{path}");
+        }
     }
 
     #[test]

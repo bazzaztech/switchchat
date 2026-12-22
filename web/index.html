@@ -1,25 +1,44 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>switchchat</title>
-    <style>
-      body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 40rem; }
-      pre { background: #f2f2f2; padding: 0.75rem; overflow-x: auto; }
-    </style>
+    <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <h1>switchchat</h1>
-    <p>skeleton — session 2.2. The real UI lands in Phase 3.</p>
-    <pre id="out">loading…</pre>
-    <script>
-      const token = localStorage.getItem('switchchat.token') || prompt('switchchat token') || '';
-      localStorage.setItem('switchchat.token', token);
-      fetch('/api/engines', { headers: { Authorization: 'Bearer ' + token } })
-        .then(r => r.ok ? r.json() : Promise.reject(r.status))
-        .then(j => { document.getElementById('out').textContent = JSON.stringify(j, null, 2); })
-        .catch(e => { document.getElementById('out').textContent = 'error: ' + e; });
-    </script>
+    <div id="app">
+      <aside id="sidebar">
+        <div class="sidebar-head">
+          <span class="logo">⇄ switchchat</span>
+          <button id="new-session" class="icon-btn" title="New chat">＋</button>
+        </div>
+        <nav id="session-list"></nav>
+        <div class="sidebar-foot">
+          <button id="theme-toggle" class="icon-btn" title="Toggle theme">◐ theme</button>
+        </div>
+      </aside>
+
+      <main id="main">
+        <header id="topbar">
+          <span id="topbar-title">switchchat</span>
+          <div id="picker"><!-- 3.2: engine+model picker --></div>
+          <button id="gear" class="icon-btn" title="Settings"><!-- 3.5 --></button>
+        </header>
+
+        <div id="chat">
+          <div id="messages"></div>
+          <div id="composer-wrap">
+            <div id="composer">
+              <textarea id="input" rows="1" placeholder="Message…"></textarea>
+              <button id="send" title="Send">↑</button>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <script src="marked.min.js"></script>
+    <script src="app.js"></script>
   </body>
 </html>
