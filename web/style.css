@@ -522,3 +522,16 @@ html, body {
   text-overflow: ellipsis;
 }
 #switch-status.error { color: var(--danger); }
+
+/* ── the hidden contract ───────────────────────────────────
+   [hidden] { display: none } is a UA rule at specificity (0,1,0) —
+   any #id { display: … } rule (1,0,0) beats it, and the attribute
+   silently stops hiding. Every hidden-capable element with a display
+   rule needs its own scoped guard. (Learned the hard way: a
+   switch-popup that opened on load and could not be dismissed.) */
+
+#gate-overlay[hidden],
+#drawer[hidden],
+#switch-status[hidden] {
+  display: none;
+}
