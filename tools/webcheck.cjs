@@ -244,6 +244,14 @@ async function main() {
   check("edit opens the form", d.querySelector(".edit-input") !== null);
   d.querySelector(".edit-cancel").click();
   check("cancel restores the message", d.querySelector(".edit-input") === null);
+  // The copy flash: the icon swaps to a check, then back.
+  const copyBtn = userMsg.querySelector('[data-act="copy"]');
+  const copyBefore = copyBtn.innerHTML;
+  copyBtn.click();
+  check(
+    "copy flashes a check icon",
+    copyBtn.innerHTML !== copyBefore && copyBtn.innerHTML.includes("M20 6"),
+  );
   w.eval(`msgAction(state.threads[0].messages[0], 0, "delete")`);
   check(
     "delete removes the user message and its reply",

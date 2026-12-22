@@ -241,12 +241,12 @@ html, body {
   letter-spacing: 0.06em;
 }
 
-/* Per-message actions — dimmed until hover, right-aligned under user
-   bubbles. Word buttons, not glyphs: the TUI legend lesson — say it
-   plainly. */
+/* Per-message actions — lucide stroke icons (the llama.cpp webui's
+   vocabulary), dimmed until hover, right-aligned under user bubbles.
+   The tooltip carries the word; the icon carries the shape. */
 .msg-actions {
   display: flex;
-  gap: 12px;
+  gap: 10px;
   margin-top: 6px;
   opacity: 0.5;
 }
@@ -256,14 +256,18 @@ html, body {
 .msg-act {
   background: none;
   border: none;
-  padding: 0;
-  font: inherit;
-  font-size: 11px;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
   color: var(--fg-dim);
   cursor: pointer;
+  border-radius: 4px;
 }
 .msg-act:hover {
   color: var(--accent);
+}
+.msg-act svg {
+  display: block;
 }
 .msg-user .msg-actions {
   justify-content: flex-end;

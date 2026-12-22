@@ -274,8 +274,17 @@ function renderMessage(m, isLast, i) {
 // ── per-message actions ─────────────────────────────────────────────────
 //
 // copy (all) · edit (user — re-rolls from there) · delete (all; a user
-// delete takes its reply with it) · regenerate (last assistant). The row
-// rides at the bottom of every message, dimmed until hover.
+// delete takes its reply with it) · regenerate (last assistant). Icon
+// buttons with tooltips, dimmed until hover — the llama.cpp webui's
+// message-action vocabulary: lucide stroke icons, currentColor.
+
+const ICONS = {
+  copy: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
+  edit: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>`,
+  delete: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`,
+  regen: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>`,
+  check: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
+};
 
 let editing = null; // the message under edit (identity, not index)
 
@@ -285,9 +294,8 @@ function msgAction(m, i, act, btn) {
 
   if (act === "copy") {
     copyText(m.content);
-    const old = btn.textContent;
-    btn.textContent = "copied ✓";
-    setTimeout(() => (btn.textContent = old), 1200);
+    btn.innerHTML = ICONS.check; // the flash IS the feedback — no toast
+    setTimeout(() => (btn.innerHTML = ICONS.copy), 1200);
     return;
   }
 
@@ -386,13 +394,13 @@ function msgHTML(m, isUser, opts) {
   }
 
   if (opts.static && (m.content || m.error)) {
+    const act = (name, title) =>
+      `<button class="msg-act" data-act="${name}" title="${title}">${ICONS[name]}</button>`;
     let acts = `<div class="msg-actions">`;
-    acts += `<button class="msg-act" data-act="copy" title="Copy to clipboard">copy</button>`;
-    if (isUser)
-      acts += `<button class="msg-act" data-act="edit" title="Edit and resend">edit</button>`;
-    acts += `<button class="msg-act" data-act="delete" title="Delete">delete</button>`;
-    if (!isUser && opts.last)
-      acts += `<button class="msg-act" data-act="regen" title="Regenerate this answer">↻ regenerate</button>`;
+    acts += act("copy", "Copy");
+    if (isUser) acts += act("edit", "Edit & resend");
+    acts += act("delete", "Delete");
+    if (!isUser && opts.last) acts += act("regen", "Regenerate");
     acts += `</div>`;
     parts.push(acts);
   }
