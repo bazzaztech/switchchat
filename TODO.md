@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `2.3 · the chat relay (pure pipe)`
+**▶ Next up:** `3.1 · page shell + sessions sidebar`
 
 ---
 
@@ -63,15 +63,17 @@
   - **deps:** 1.2, 2.1
   - **✓ 2026-06-11** — `Catalog::build` → `to_json` straight through the gate; 3 server tests (health+gate matrix, public index, mock+dead engines through the endpoint). Live: LLAMA 14 / oMLX down / SPLASH 4.
 
-- [ ] **2.3 · the chat relay (pure pipe)**
+- [x] **2.3 · the chat relay (pure pipe)**
   - **Do:** `POST /api/chat` — resolve engine, build the upstream body, pipe SSE through (flush per chunk, **no re-serialize**), polled read for abort (design.md §6).
   - **Done when:** `POST /api/chat` streams a mock engine's SSE to the client byte-for-byte; a mid-stream stop aborts (broken pipe); a cold-load delay doesn't trip a timeout.
   - **deps:** 1.2, 1.3, 2.1
+  - **✓ 2026-06-11** — `src/relay.rs`: raw `TcpStream` upstream (not ureq — the poll mechanism *is* `set_read_timeout(2s)`, so every read ticks `WouldBlock` and becomes a downstream liveness probe; ureq's read timeout is agent-global anyway). Body framings: chunked / length / close-delimited. Key injected server-side from `api_key_file`. Abort = broken pipe, no cancel plumbing. Live-verified: Splash streamed `relay works` end-to-end with the timings chunk at 258 tok/s.
 
-- [ ] **2.4 · relay tests (abort + backpressure)**
+- [x] **2.4 · relay tests (abort + backpressure)**
   - **Do:** mock-engine tests — full stream, mid-stream abort, backpressure, cold-load (design.md §9).
   - **Done when:** `cargo test` covers the relay paths against the mock; all green.
   - **deps:** 2.3
+  - **✓ 2026-06-11** — 5 relay tests (full stream w/ order + `[DONE]`, 400/404 rejects, mid-stream abort via `active_relays()` drain, cold-load disconnect caught by the poll, slow-client no-loss). 22 tests total; stable across 4 consecutive runs.
 
 ---
 

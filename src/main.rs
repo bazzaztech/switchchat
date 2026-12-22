@@ -12,6 +12,7 @@ mod config;
 mod engine;
 #[cfg(test)]
 mod mock;
+mod relay;
 mod server;
 
 use std::path::PathBuf;

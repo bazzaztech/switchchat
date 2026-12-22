@@ -8,7 +8,7 @@
 //!   GET /               the embedded web UI (public — it's inert bytes)
 //!   GET /api/health     liveness (gated)
 //!   GET /api/engines    the catalog (gated)
-//!   POST /api/chat      the relay (gated, 2.3)
+//!   POST /api/chat      the relay (gated, relay.rs)
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -18,6 +18,7 @@ use std::thread::JoinHandle;
 
 use crate::catalog::Catalog;
 use crate::config::Config;
+use crate::relay;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 
@@ -135,6 +136,18 @@ fn route(stream: &mut TcpStream, cfg: &Config) {
         ("GET", "/api/engines") => {
             let catalog = Catalog::build(cfg);
             json(stream, "200 OK", &catalog.to_json());
+        }
+        ("POST", "/api/chat") => {
+            let len: usize = req
+                .header("content-length")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let mut body = vec![0u8; len];
+            if len > 0 && reader.read_exact(&mut body).is_err() {
+                respond(stream, "400 Bad Request", "text/plain", b"bad body");
+                return;
+            }
+            relay::chat(cfg, stream, &body);
         }
         _ => json(stream, "404 Not Found", r#"{"error":"not found"}"#),
     }
@@ -370,5 +383,177 @@ mod tests {
         assert_eq!(dead["name"], "DEAD");
         assert_eq!(dead["up"], false);
         assert_eq!(dead["models"].as_array().unwrap().len(), 0);
+    }
+
+    // ── relay (2.3 / 2.4) ────────────────────────────────────────────────────
+
+    /// POST /api/chat, return the open stream (caller reads / drops at will).
+    fn post_chat(port: u16, body: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let req = format!(
+            "POST /api/chat HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(req.as_bytes()).unwrap();
+        stream
+    }
+
+    /// Read until the accumulated bytes contain `needle` (or EOF).
+    fn read_until(stream: &mut TcpStream, needle: &str) -> String {
+        let mut acc = String::new();
+        let mut buf = [0u8; 4096];
+        while !acc.contains(needle) {
+            let n = stream.read(&mut buf).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            acc.push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+        acc
+    }
+
+    /// Wait for in-flight relays to drain (up to ~5s).
+    fn relays_drain() -> bool {
+        for _ in 0..50 {
+            if crate::relay::active_relays() == 0 {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        false
+    }
+
+    fn chat_body(engine: &str) -> String {
+        format!(
+            r#"{{"engine":"{engine}","model":"mock-model","messages":[{{"role":"user","content":"hi"}}],"params":{{"temperature":0.5}}}}"#
+        )
+    }
+
+    #[test]
+    fn chat_streams_the_full_stream() {
+        let mock = MockEngine::start(MockConfig {
+            models: vec![serde_json::json!({"id": "mock-model"})],
+            deltas: vec![
+                serde_json::json!({"reasoning_content": "hmm "}),
+                serde_json::json!({"content": "hello "}),
+                serde_json::json!({"content": "world"}),
+            ],
+            timings: Some(serde_json::json!({"predicted_per_second": 42.0})),
+            ..Default::default()
+        });
+        let (cfg, _dir) = test_config(Some(&mock));
+        let server = start(cfg, TcpListener::bind("127.0.0.1:0").unwrap());
+
+        let mut stream = post_chat(server.port(), &chat_body("MOCK"));
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+
+        let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 200"), "head: {head}");
+        assert!(head.contains("text/event-stream"));
+        // Byte-for-byte: every event arrives, in order, terminated by [DONE].
+        let r = body.find("hmm ").unwrap();
+        let h = body.find("hello ").unwrap();
+        let w = body.find("world").unwrap();
+        assert!(r < h && h < w, "order: {r} {h} {w}");
+        assert!(body.contains("predicted_per_second"));
+        assert!(body.trim_end().ends_with("data: [DONE]"), "body: {body}");
+        assert!(relays_drain());
+    }
+
+    #[test]
+    fn chat_rejects_bad_requests() {
+        let (cfg, _dir) = test_config(None);
+        let server = start(cfg, TcpListener::bind("127.0.0.1:0").unwrap());
+
+        // No model/messages (engine exists → validation reaches the body).
+        let mut stream = post_chat(server.port(), r#"{"engine":"DEAD"}"#);
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+        assert!(raw.starts_with("HTTP/1.1 400"), "raw: {raw}");
+
+        // Unknown engine.
+        let mut stream = post_chat(server.port(), &chat_body("NOPE"));
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+        assert!(raw.starts_with("HTTP/1.1 404"), "raw: {raw}");
+        assert!(raw.contains("unknown engine"));
+    }
+
+    #[test]
+    fn chat_abort_mid_stream_breaks_the_pipe() {
+        // 20 events, 60ms apart: the client reads a couple, hangs up. The
+        // relay's next write hits EPIPE; the relay must leave within seconds.
+        let deltas: Vec<_> = (0..20)
+            .map(|i| serde_json::json!({"content": format!("tok {i} ")}))
+            .collect();
+        let mock = MockEngine::start(MockConfig {
+            models: vec![serde_json::json!({"id": "mock-model"})],
+            deltas,
+            chunk_delay: std::time::Duration::from_millis(60),
+            ..Default::default()
+        });
+        let (cfg, _dir) = test_config(Some(&mock));
+        let server = start(cfg, TcpListener::bind("127.0.0.1:0").unwrap());
+
+        let mut stream = post_chat(server.port(), &chat_body("MOCK"));
+        let got = read_until(&mut stream, "tok 2 ");
+        assert!(got.contains("tok 0"), "saw: {got}");
+        drop(stream); // the user hits stop
+
+        assert!(relays_drain(), "relay never noticed the broken pipe");
+    }
+
+    #[test]
+    fn chat_cold_load_disconnect_is_polled_away() {
+        // Engine goes silent for 6s (cold load). The client reads the head,
+        // hangs up. No write will ever happen, so only the polled probe can
+        // discover the dead browser — within one POLL_READ tick.
+        let mock = MockEngine::start(MockConfig {
+            models: vec![serde_json::json!({"id": "mock-model"})],
+            deltas: vec![serde_json::json!({"content": "late"})],
+            cold_load: std::time::Duration::from_secs(6),
+            ..Default::default()
+        });
+        let (cfg, _dir) = test_config(Some(&mock));
+        let server = start(cfg, TcpListener::bind("127.0.0.1:0").unwrap());
+
+        let mut stream = post_chat(server.port(), &chat_body("MOCK"));
+        let head = read_until(&mut stream, "\r\n\r\n");
+        assert!(head.starts_with("HTTP/1.1 200"));
+        drop(stream);
+
+        // First poll tick is ≤2s out; allow slack for loaded machines.
+        assert!(relays_drain(), "relay survived the whole cold load");
+    }
+
+    #[test]
+    fn chat_slow_client_loses_nothing() {
+        // 60 events, 8ms apart; the client stalls 300ms before reading.
+        // Kernel buffers absorb it — everything must still arrive, in order.
+        let deltas: Vec<_> = (0..60)
+            .map(|i| serde_json::json!({"content": format!("t{i} ")}))
+            .collect();
+        let mock = MockEngine::start(MockConfig {
+            models: vec![serde_json::json!({"id": "mock-model"})],
+            deltas,
+            timings: Some(serde_json::json!({"predicted_per_second": 7.0})),
+            chunk_delay: std::time::Duration::from_millis(8),
+            ..Default::default()
+        });
+        let (cfg, _dir) = test_config(Some(&mock));
+        let server = start(cfg, TcpListener::bind("127.0.0.1:0").unwrap());
+
+        let mut stream = post_chat(server.port(), &chat_body("MOCK"));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+
+        let (_head, body) = raw.split_once("\r\n\r\n").unwrap();
+        for i in 0..60 {
+            assert!(body.contains(&format!("t{i} ")), "missing token {i}");
+        }
+        assert_eq!(body.matches("data: ").count(), 62); // 60 + timings + [DONE]
     }
 }
