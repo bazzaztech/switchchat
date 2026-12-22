@@ -11,18 +11,7 @@
       "port": 8080,
       "models": "api",
       "service": { "launchd": "com.local.llama-server" },
-      "exclusive": true,
       "log": "~/ai/logs/server.log"
-    },
-    {
-      "name": "LLAMA.PREPROD",
-      "short": "PREPROD",
-      "host": "localhost",
-      "port": 8080,
-      "models": "api",
-      "service": { "launchd": "com.local.llama-preprod" },
-      "exclusive": true,
-      "log": "~/ai/logs/llama-preprod.log"
     },
     {
       "name": "OMLX",

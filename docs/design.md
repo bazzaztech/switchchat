@@ -130,8 +130,8 @@ multi-user, the relay is the one module that goes async; nothing else changes.
   - `systemd` (Linux, later): `systemctl --user` equivalents.
   - `none` (remote engine, or no service configured): reachability only — chat +
     status, controls greyed.
-- **Port contention** — `exclusive` engines (llama.cpp ↔ preprod on :8080): starting
-  one stops its same-port sibling and waits for the port to free (mirrors the TUI).
+- **Port contention** — `exclusive` engines (those sharing a port): starting one
+  stops its same-port sibling and waits for the port to free (mirrors the TUI).
 - **Splash swap** — write the key file, `kickstart -k`, run the `post_swap` hook
   (pi-sync), then wait for the served name to announce (poll `/v1/models`).
 - **Wait** — start/swap track elapsed time against a generous timeout (a big model
@@ -165,18 +165,7 @@ The source of truth for engines. Both the TUI and the web read it. Location:
       "port": 8080,
       "models": "api",                        // discover via GET /v1/models; state from status.value
       "service": { "launchd": "com.local.llama-server" },
-      "exclusive": true,                      // shares :8080 with a sibling
       "log": "~/ai/logs/server.log"
-    },
-    {
-      "name": "LLAMA.PREPROD",
-      "short": "PREPROD",
-      "host": "localhost",
-      "port": 8080,
-      "models": "api",
-      "service": { "launchd": "com.local.llama-preprod" },
-      "exclusive": true,
-      "log": "~/ai/logs/llama-preprod.log"
     },
     {
       "name": "OMLX",
@@ -601,6 +590,6 @@ Carried from conversation.md §9, refined:
 
 ---
 
-*Next after this: a first `engines.json` for the four engines, then the `config` +
+*Next after this: a first `engines.json` for the engines, then the `config` +
 `engine` modules, then the relay against a mock engine — or keep documenting
 (`user-guide.md`, `admin.md`) first. the owner's call.*

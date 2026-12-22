@@ -173,11 +173,11 @@ mod tests {
     }
 
     #[test]
-    fn parses_the_four_engines() {
+    fn parses_the_engines() {
         let cfg = real_config();
-        assert_eq!(cfg.engines.len(), 4);
+        assert_eq!(cfg.engines.len(), 3);
         let names: Vec<&str> = cfg.engines.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["LLAMA.CPP", "LLAMA.PREPROD", "OMLX", "SPLASH"]);
+        assert_eq!(names, ["LLAMA.CPP", "OMLX", "SPLASH"]);
     }
 
     #[test]
@@ -193,7 +193,7 @@ mod tests {
             llama.service.launchd.as_deref(),
             Some("com.local.llama-server")
         );
-        assert!(llama.exclusive);
+        assert!(!llama.exclusive);
         assert!(llama.is_local());
 
         let splash = e["SPLASH"];
