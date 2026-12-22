@@ -631,7 +631,17 @@ function renderPicker() {
     if (pickerOpen) fetchCatalog(); // refresh on open — dots are cheap
     renderPicker();
   };
-  $picker.append(btn);
+  // Visible refresh, without opening the panel: the send-gate runs on the
+  // catalog, so freshness matters even when nothing is open.
+  const refresh = document.createElement("button");
+  refresh.className = "icon-btn picker-refresh";
+  refresh.textContent = "⟳";
+  refresh.title = "Refresh engines";
+  refresh.onclick = (e) => {
+    e.stopPropagation();
+    fetchCatalog();
+  };
+  $picker.append(btn, refresh);
   if (pickerOpen) $picker.append(pickerPanel());
   updateSendButton();
 }
@@ -756,3 +766,11 @@ if (!activeThread() && state.threads.length) {
 }
 render();
 fetchCatalog();
+
+// Live dots: poll the catalog every 15s — the poor man's v2
+// /api/engines/stream. Two guards: no prompt-storm on a bad token
+// (retryOn401=false), and paused while the panel is open (it fetched on
+// open, and rebuilding the panel under a cursor eats clicks).
+setInterval(() => {
+  if (!pickerOpen) fetchCatalog(false);
+}, 15000);

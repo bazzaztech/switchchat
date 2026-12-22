@@ -123,8 +123,9 @@ html, body {
   text-overflow: ellipsis;
 }
 
-#picker { flex: 1; position: relative; }
+#picker { flex: 1; position: relative; display: flex; align-items: center; gap: 4px; }
 #gear { margin-left: auto; }
+.picker-refresh { font-size: 16px; }
 
 /* ── picker dropdown (3.2) ───────────────────────────── */
 
