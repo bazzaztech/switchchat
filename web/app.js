@@ -288,7 +288,11 @@ async function fetchCatalog(retryOn401 = true) {
     return;
   }
   if (res.status === 401 && retryOn401) {
-    const token = prompt("switchchat token");
+    const token = prompt(
+      "switchchat token\n" +
+        "(switchchat's own shared token — not an engine api key.\n" +
+        "Find it on the server:  cat ~/.config/switchchat/token)",
+    );
     if (token !== null && token.trim()) {
       state.settings.token = token.trim();
       persistSettings();
@@ -299,7 +303,7 @@ async function fetchCatalog(retryOn401 = true) {
     catalog = null;
     catalogError =
       res.status === 401
-        ? "unauthorized — ⟳ refresh to re-enter the token"
+        ? "unauthorized — ⟳ refresh to re-enter the token (cat ~/.config/switchchat/token on the server)"
         : `error ${res.status}`;
     renderPicker();
     return;
