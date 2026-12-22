@@ -156,6 +156,41 @@ impl Config {
     }
 }
 
+/// Generate the token file if missing (design.md §7: "generated once").
+///
+/// Called by `serve` on startup. Returns `Some(token)` when this run created
+/// it, `None` when the file already existed — or no `token_file` is
+/// configured (then the gate stays open: the dev hatch is opting out by
+/// removing the key from engines.json).
+///
+/// 16 bytes from `/dev/urandom`, hex-encoded; the file is 0600 — it's a
+/// credential.
+pub fn ensure_token(cfg: &Config) -> std::io::Result<Option<String>> {
+    let Some(file) = &cfg.token_file else {
+        return Ok(None);
+    };
+    let path = expand_tilde(file);
+    if path.exists() {
+        return Ok(None);
+    }
+
+    use std::io::Read as _;
+    let mut buf = [0u8; 16];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
+    let token: String = buf.iter().map(|b| format!("{b:02x}")).collect();
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, format!("{token}\n"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(Some(token))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,5 +289,49 @@ mod tests {
         };
         assert_eq!(cfg.api_key().unwrap().as_deref(), Some("sk-first-line"));
         std::fs::remove_file(&kf).ok();
+    }
+
+    #[test]
+    fn ensure_token_generates_once() {
+        let dir = std::env::temp_dir().join("switchchat-test-ensure-token");
+        std::fs::remove_dir_all(&dir).ok();
+        let tok_path = dir.join("token");
+        let cfg = Config {
+            listen: "0.0.0.0".into(),
+            port: 8083,
+            token_file: Some(tok_path.display().to_string()),
+            api_key_file: None,
+            engines: vec![],
+        };
+
+        // First run: generates a 32-hex-char token, 0600, trailing newline.
+        let first = super::ensure_token(&cfg).unwrap();
+        let token = first.as_deref().expect("generated");
+        assert_eq!(token.len(), 32);
+        assert!(token.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(
+            std::fs::read_to_string(&tok_path).unwrap(),
+            format!("{token}\n")
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&tok_path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // The gate reads back exactly what was generated.
+        assert_eq!(cfg.token().unwrap().as_deref(), Some(token));
+
+        // Second run: left alone.
+        assert!(super::ensure_token(&cfg).unwrap().is_none());
+
+        // No token_file configured → the dev hatch: nothing to generate.
+        let open = Config {
+            token_file: None,
+            ..cfg.clone()
+        };
+        assert!(super::ensure_token(&open).unwrap().is_none());
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

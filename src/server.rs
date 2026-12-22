@@ -227,8 +227,15 @@ fn start(cfg: Config, listener: TcpListener) -> Server {
     }
 }
 
-/// The production entry point: bind `cfg.port`, serve until killed.
+/// The production entry point: generate the token on first run, bind
+/// `cfg.port`, serve until killed.
 pub fn serve(cfg: &Config) -> std::io::Result<()> {
+    if let Ok(Some(token)) = crate::config::ensure_token(cfg) {
+        let path = cfg.token_file.as_deref().unwrap_or("?");
+        println!("switchchat: generated token → {path}");
+        println!("switchchat: token: {token}");
+        println!("switchchat: (the browser will ask for it once)");
+    }
     let listener = TcpListener::bind((cfg.listen.as_str(), cfg.port))?;
     let server = start(cfg.clone(), listener);
     println!(
