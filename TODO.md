@@ -1,0 +1,139 @@
+# TODO — Switchchat
+
+> The project's **session ledger**. Each item is sized to finish in a single chat
+> session and carries an objective **Done when** check, so status is unambiguous
+> and work never dangles half-finished across a session boundary.
+>
+> **How a session works:** read this file (and `docs/design.md` for detail), take
+> the next unblocked `[ ]` item, do it, satisfy its **Done when**, flip the
+> checkbox, commit. The design's *why* lives in `docs/conversation.md`.
+
+**Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
+**Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
+
+**▶ Next up:** `1.1 · engines.json + config module`
+
+---
+
+## Phase 0 — Repo & docs ✅
+
+- [x] **0.1 · repo skeleton** — `Cargo.toml`, `src/main.rs`; builds clean.
+- [x] **0.2 · docs/conversation.md** — the design record (the why).
+- [x] **0.3 · docs/design.md** — the specification.
+- [x] **0.4 · design review** — relay abort, server crate, mock-testing folded in.
+- [x] **0.5 · name scrub** — git identity → `bazzaztech`, files scrubbed, Forgejo purged + verified.
+
+---
+
+## Phase 1 — Foundations (config → engine → status)
+
+- [ ] **1.1 · engines.json + config module**
+  - **Do:** write `engines.json` for the four engines (design.md §3 schema); `config.rs` loads it + the key file + token, with `--config` / `$SWITCHCHAT_CONFIG` precedence.
+  - **Done when:** `cargo test` parses it; a test asserts the four engines load with the right ports / hosts / services / model sources.
+  - **deps:** —
+
+- [ ] **1.2 · engine module — reachability + model state**
+  - **Do:** `engine.rs`: probe each engine (`/health` or `/v1/models`, short timeout) → up/down; resolve model state (served / loaded / resident / cold / registry) per design.md §4.2.
+  - **Done when:** unit tests resolve state from canned `/v1/models` fixtures (router `status.value`, splash registry, oMLX); the state machine is covered.
+  - **deps:** 1.1
+
+- [ ] **1.3 · mock engine (test harness)**
+  - **Do:** a tiny `std::net::TcpListener` speaking `/v1/models` + `/v1/chat/completions` — canned SSE (`reasoning_content`, `content`, `timings`, `[DONE]`) + a configurable cold-load delay (design.md §9).
+  - **Done when:** `cargo test` spins it up; items 2.3 / 2.4 run against it; a cold-load delay can be simulated.
+  - **deps:** — (build alongside 1.2)
+
+- [ ] **1.4 · `switchchat status` subcommand**
+  - **Do:** wire `engine.rs` into `status` — human-readable + `--json`.
+  - **Done when:** `switchchat status` prints each engine's up/down + models against the real engines (or the mock); `--json` emits the catalog shape.
+  - **deps:** 1.1, 1.2
+
+---
+
+## Phase 2 — Relay & web (the hot path)
+
+- [ ] **2.1 · HTTP server crate + web skeleton**
+  - **Do:** pick the server crate (micro-http / tiny_http / hand-rolled — design.md §2.2); wire it to serve the embedded `index.html` (stub), `GET /api/health`, and the token gate (§7).
+  - **Done when:** `switchchat serve` boots; `GET /` returns the page; `/api/health` returns ok; an unauthenticated `/api/*` gets 401.
+  - **deps:** 1.1
+
+- [ ] **2.2 · catalog endpoint**
+  - **Do:** `GET /api/engines` — fan out `/v1/models` to every engine, merge with config + state, return the design.md §5.1 shape.
+  - **Done when:** `GET /api/engines` (token) returns the grouped catalog with states; tested against the mock engine.
+  - **deps:** 1.2, 2.1
+
+- [ ] **2.3 · the chat relay (pure pipe)**
+  - **Do:** `POST /api/chat` — resolve engine, build the upstream body, pipe SSE through (flush per chunk, **no re-serialize**), polled read for abort (design.md §6).
+  - **Done when:** `POST /api/chat` streams a mock engine's SSE to the client byte-for-byte; a mid-stream stop aborts (broken pipe); a cold-load delay doesn't trip a timeout.
+  - **deps:** 1.2, 1.3, 2.1
+
+- [ ] **2.4 · relay tests (abort + backpressure)**
+  - **Do:** mock-engine tests — full stream, mid-stream abort, backpressure, cold-load (design.md §9).
+  - **Done when:** `cargo test` covers the relay paths against the mock; all green.
+  - **deps:** 2.3
+
+---
+
+## Phase 3 — The frontend (the UI)
+
+- [ ] **3.1 · page shell + sessions sidebar**
+  - **Do:** `web/index.html` — llama.cpp-webui-shaped shell (sidebar / top bar / chat column), sessions in localStorage (design.md §4.7), vendored `marked`.
+  - **Done when:** the page loads; a session can be created / renamed / deleted and survives reload.
+  - **deps:** 2.1
+
+- [ ] **3.2 · catalog picker**
+  - **Do:** grouped engine + model picker with state dots (`●` / `○`), refreshed from `/api/engines`; selection is inert.
+  - **Done when:** the picker shows every engine + model state; picking selects without side effects.
+  - **deps:** 2.2, 3.1
+
+- [ ] **3.3 · streaming chat + thinking blocks**
+  - **Do:** send via `/api/chat`, parse SSE (`ReadableStream`), render content + the collapsible thinking block (live → auto-collapse), stats strip from `timings`.
+  - **Done when:** a message streams from the mock/real engine; thinking renders live then collapses; tok/s displays.
+  - **deps:** 2.3, 3.2
+
+- [ ] **3.4 · sessions + multi-engine threads**
+  - **Do:** persist threads (per-message engine/model tags, per-thread selection); stop / regenerate (edit-last is a nice-to-have).
+  - **Done when:** a thread survives reload; switching engine mid-thread works; stop / regenerate behave.
+  - **deps:** 3.3
+
+- [ ] **3.5 · settings drawer + switch-gate**
+  - **Do:** params + reasoning-effort + system prompt + theme; the Splash swap-gate popup (design.md §4.3).
+  - **Done when:** settings persist per thread; selecting a grey Splash model pops the gate; cancel reverts. (The gate's *backend* lands with 4.2; the popup + a stub ship here.)
+  - **deps:** 3.4
+
+---
+
+## Phase 4 — Control, TUI & packaging (v2)
+
+- [ ] **4.1 · control module + Controller seam**
+  - **Do:** `control.rs` — start/stop/restart (launchd), port contention, splash swap (key file + kickstart + post_swap + wait-for-served), behind a `Controller` trait (fake for tests).
+  - **Done when:** fake-controller tests cover start/stop/swap/contention; `switchchat ctl` drives the real launchd engines.
+  - **deps:** 1.1
+
+- [ ] **4.2 · control endpoints**
+  - **Do:** `POST /api/engines/:name/{start,stop,restart,swap}` (token-gated); wire the swap-gate popup to it.
+  - **Done when:** the web can start/stop/swap engines; the popup drives a real Splash swap (pi-sync stays in step).
+  - **deps:** 4.1, 3.5
+
+- [ ] **4.3 · `switchchat tui` (ratatui cockpit)**
+  - **Do:** the engine cockpit over the control module + engine status; replaces the Python TUI.
+  - **Done when:** the TUI shows and controls the engines; the Python TUI retires to a tag.
+  - **deps:** 4.1
+
+- [ ] **4.4 · packaging & release**
+  - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; GitHub Actions on `v*` tags (later).
+  - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds.
+  - **deps:** phase 2 + 3 working
+
+---
+
+## Open questions (consumed as they're resolved)
+
+| Question | Resolved by |
+|---|---|
+| `engines.json` location | 1.1 |
+| HTTP server crate | 2.1 |
+| oMLX resident-model endpoint | 1.2 |
+| llama.cpp `status.value` enum | 1.2 |
+| token UX / loopback skip | 2.1 |
+| reasoning-effort placement | 3.5 |
+| code highlighting lib | 3.3 |
