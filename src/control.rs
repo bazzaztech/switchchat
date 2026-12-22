@@ -160,6 +160,17 @@ impl Clock for RealClock {
     }
 }
 
+/// The registry's `default` key — for swap callers that name no key
+/// (`ctl swap ENGINE`, `POST …/swap` with no `{key}`).
+pub fn default_swap_key(engine: &Engine) -> Option<String> {
+    let ModelSource::Registry { file, .. } = &engine.models else {
+        return None;
+    };
+    let text = std::fs::read_to_string(expand_tilde(file)).ok()?;
+    let reg: Value = serde_json::from_str(&text).ok()?;
+    reg.get("default")?.as_str().map(String::from)
+}
+
 // ── the sequencer ─────────────────────────────────────────────────────────
 
 /// Default swap poll: every 2s for up to 300s (design §2.3: big models
@@ -253,11 +264,13 @@ impl Control {
 
     fn bootstrap(&self, label: &str) -> Result<()> {
         let plist = expand_tilde(&format!("~/Library/LaunchAgents/{label}.plist"));
+        // bootstrap's domain-target is gui/<uid> — the service id lives in
+        // the plist path argument, NOT in the domain (that's kickstart's form).
         let out = self.cmd.run(
             "launchctl",
             &[
                 "bootstrap".into(),
-                self.domain(label),
+                format!("gui/{}", self.uid),
                 plist.display().to_string(),
             ],
         );
@@ -265,8 +278,8 @@ impl Control {
             Ok(())
         } else {
             Err(format!(
-                "launchctl bootstrap {} failed ({}): {}",
-                self.domain(label),
+                "launchctl bootstrap gui/{} failed ({}): {}",
+                self.uid,
                 out.code,
                 out.stderr.trim()
             )
@@ -315,7 +328,10 @@ impl Controller for Control {
         if self.is_loaded(label) {
             self.kickstart(label, false)
         } else {
-            self.bootstrap(label)
+            // bootstrap only *loads* the job definition — with RunAtLoad=false
+            // (our plists) nothing runs until a kickstart follows.
+            self.bootstrap(label)?;
+            self.kickstart(label, false)
         }
     }
 
@@ -329,7 +345,8 @@ impl Controller for Control {
         if self.is_loaded(label) {
             self.kickstart(label, true)
         } else {
-            self.bootstrap(label)
+            self.bootstrap(label)?;
+            self.kickstart(label, false)
         }
     }
 
@@ -705,21 +722,21 @@ mod tests {
     }
 
     #[test]
-    fn start_bootstraps_when_not_loaded() {
+    fn start_bootstraps_then_kickstarts_when_not_loaded() {
         let (cfg, engine, _dir) = swap_fixture("start-cold");
         let (mut cmd, log) = FakeCmd::new();
         cmd.rule(PRINT, 113); // "Could not find service"
         let ctrl = controller(cfg, cmd, FakeHttp::new().0, FakeClock::default());
         ctrl.start(&engine).unwrap();
         let calls = log.lock().unwrap().clone();
-        assert_eq!(calls.len(), 2);
-        assert!(calls[1].starts_with("launchctl bootstrap gui/501/com.local.splash-server"));
-        assert!(
-            calls[1].ends_with(
-                &"~/Library/LaunchAgents/com.local.splash-server.plist"
-                    .replace('~', &std::env::var("HOME").unwrap())
-            ),
-            "calls: {calls:?}"
+        assert_eq!(calls.len(), 3, "{calls:?}");
+        assert!(calls[0].starts_with("launchctl print"));
+        assert!(calls[1].starts_with("launchctl bootstrap"), "{calls:?}");
+        // bootstrap loads the definition; the kickstart is what RUNS it
+        // (RunAtLoad=false on our plists)
+        assert_eq!(
+            calls[2],
+            "launchctl kickstart gui/501/com.local.splash-server"
         );
     }
 

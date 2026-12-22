@@ -241,6 +241,20 @@ html, body {
   letter-spacing: 0.06em;
 }
 
+.regen {
+  background: none;
+  border: none;
+  color: var(--fg-dim);
+  font: inherit;
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+  padding: 0 4px;
+  border-radius: 4px;
+  margin-left: 6px;
+}
+.regen:hover { color: var(--accent); background: var(--bg3); }
+
 .msg-user {
   display: flex;
   justify-content: flex-end;

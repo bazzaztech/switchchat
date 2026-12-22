@@ -203,16 +203,25 @@ function renderChat() {
     $messages.append(hint);
     return;
   }
-  for (const m of t.messages) $messages.append(renderMessage(m));
+  t.messages.forEach((m, i) =>
+    $messages.append(renderMessage(m, i === t.messages.length - 1)),
+  );
   scrollBottom();
 }
 
-function renderMessage(m) {
+function renderMessage(m, isLast) {
   const wrap = document.createElement("div");
   const isUser = m.role === "user";
   wrap.className =
     "msg " + (isUser ? "msg-user" : "msg-assistant") + (m.stub ? " stub" : "");
-  wrap.innerHTML = msgHTML(m, isUser);
+  wrap.innerHTML = msgHTML(m, isUser, { last: isLast, streaming: false });
+  const regen = wrap.querySelector(".regen");
+  if (regen) {
+    regen.onclick = (e) => {
+      e.stopPropagation();
+      regenerate();
+    };
+  }
   const head = wrap.querySelector(".thinking-head");
   if (head) {
     head.onclick = () => {
@@ -228,14 +237,22 @@ const esc = (s) =>
   String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 /// One message's innards: role line, thinking block, body, error, stats.
-/// Shared by the static renderer and the streaming view.
-function msgHTML(m, isUser) {
+/// Shared by the static renderer and the streaming view. `opts.last` +
+/// `opts.streaming` gate the regenerate action (last assistant message,
+/// not currently streaming).
+function msgHTML(m, isUser, opts) {
+  opts = opts || {};
   const role = isUser
     ? "you"
     : m.engine && m.model
       ? `${esc(m.engine)} · ${esc(m.model)}`
       : "assistant";
-  const parts = [`<div class="msg-role">${role}</div>`];
+  let roleHtml = `<div class="msg-role">${role}`;
+  if (!isUser && !m.stub && opts.last && !opts.streaming) {
+    roleHtml += ` <button class="regen" title="Regenerate this answer">↻ regenerate</button>`;
+  }
+  roleHtml += "</div>";
+  const parts = [roleHtml];
 
   if (!isUser && m.reasoning) {
     const open = !!m.thinkingOpen;
@@ -315,11 +332,36 @@ async function send() {
     return; // cold/registry/unknown/no-selection — load it on purpose
   }
   const t = ensureSession(); // typing from a cold browser just works
-
   t.messages.push({ role: "user", content: text, ts: Date.now() });
   if (t.title === "New chat") {
     t.title = text.slice(0, 48) + (text.length > 48 ? "…" : "");
   }
+  $input.value = "";
+  autosize();
+  dispatch(t);
+}
+
+/// Regenerate (§4.8): drop everything after the last user message and
+/// re-dispatch. The user message stays; the answer is re-rolled.
+function regenerate() {
+  if (streamCtl) return;
+  if (sendBlockReason()) {
+    flashPicker();
+    return; // same gate as send — dispatch would 404 otherwise
+  }
+  const t = activeThread();
+  if (!t || !t.messages.length) return;
+  let i = t.messages.length - 1;
+  while (i >= 0 && t.messages[i].role !== "user") i--;
+  if (i < 0) return;
+  t.messages.length = i + 1;
+  persistThreads();
+  dispatch(t);
+}
+
+/// The stream half: push the assistant slot, render, fetch, consume.
+/// Both send() and regenerate() land here.
+async function dispatch(t) {
   const reply = {
     role: "assistant",
     content: "",
@@ -333,9 +375,6 @@ async function send() {
   };
   t.messages.push(reply);
   persistThreads();
-
-  $input.value = "";
-  autosize();
   render();
   $input.focus();
 

@@ -86,16 +86,13 @@ fn run_ctl(cfg: &config::Config, rest: &[String]) {
             // no key → the registry's default
             let key = match rest.get(2) {
                 Some(k) => k.clone(),
-                None => {
-                    let (reg, _) = match registry_default(engine) {
-                        Some(r) => r,
-                        None => {
-                            eprintln!("switchchat: swap needs a key (or a registry default)");
-                            std::process::exit(2);
-                        }
-                    };
-                    reg
-                }
+                None => match control::default_swap_key(engine) {
+                    Some(k) => k,
+                    None => {
+                        eprintln!("switchchat: swap needs a key (or a registry default)");
+                        std::process::exit(2);
+                    }
+                },
             };
             ctrl.swap(engine, &key)
         }
@@ -128,17 +125,6 @@ fn run_ctl(cfg: &config::Config, rest: &[String]) {
             std::process::exit(1);
         }
     }
-}
-
-/// The registry's `default` key, for `ctl swap ENGINE` with no key.
-fn registry_default(engine: &config::Engine) -> Option<(String, ())> {
-    let config::ModelSource::Registry { file, .. } = &engine.models else {
-        return None;
-    };
-    let text = std::fs::read_to_string(config::expand_tilde(file)).ok()?;
-    let reg: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let default = reg.get("default")?.as_str()?.to_string();
-    Some((default, ()))
 }
 
 /// Human-readable status: one line per engine + its models with state dots.

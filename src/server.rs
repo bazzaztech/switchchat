@@ -9,6 +9,8 @@
 //!   GET /api/health     liveness (gated)
 //!   GET /api/engines    the catalog (gated)
 //!   POST /api/chat      the relay (gated, relay.rs)
+//!   POST /api/engines/:name/:op   control (gated, control.rs)
+//!     ops: start · stop · restart · swap {key} · load {model} · unload {model}
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -18,7 +20,9 @@ use std::thread::JoinHandle;
 
 use crate::catalog::Catalog;
 use crate::config::Config;
+use crate::control::{Controller, default_swap_key};
 use crate::relay;
+use serde_json::{Value, json};
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const STYLE_CSS: &str = include_str!("../web/style.css");
@@ -111,7 +115,7 @@ fn authorized(req: &Request, token: &str) -> bool {
 }
 
 /// Route one request to completion. Returns after the response is flushed.
-fn route(stream: &mut TcpStream, cfg: &Config) {
+fn route(stream: &mut TcpStream, cfg: &Config, ctrl: &dyn Controller) {
     let mut reader = BufReader::new(stream.try_clone().expect("tcp clone"));
     let req = match parse_request(&mut reader) {
         Ok(Some(req)) => req,
@@ -141,6 +145,27 @@ fn route(stream: &mut TcpStream, cfg: &Config) {
         }
     }
 
+    // POST /api/engines/:name/:op — the control seam's web face (4.2).
+    if req.method == "POST" {
+        if let Some(rest) = req.target.strip_prefix("/api/engines/") {
+            let Some((name, op)) = rest.split_once('/') else {
+                json(stream, "404 Not Found", r#"{"error":"not found"}"#);
+                return;
+            };
+            let len: usize = req
+                .header("content-length")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let mut body = vec![0u8; len];
+            if len > 0 && reader.read_exact(&mut body).is_err() {
+                respond(stream, "400 Bad Request", "text/plain", b"bad body");
+                return;
+            }
+            control_op(stream, cfg, ctrl, name, op, &body);
+            return;
+        }
+    }
+
     match (req.method.as_str(), req.target.as_str()) {
         ("GET", "/api/health") => json(stream, "200 OK", r#"{"status":"ok"}"#),
         ("GET", "/api/engines") => {
@@ -160,6 +185,107 @@ fn route(stream: &mut TcpStream, cfg: &Config) {
             relay::chat(cfg, stream, &body);
         }
         _ => json(stream, "404 Not Found", r#"{"error":"not found"}"#),
+    }
+}
+
+/// `POST /api/engines/:name/:op` — resolve, validate, act, report. A failed
+/// operation is a 502 with the controller's message (the switch-gate popup
+/// shows it verbatim); a bad request is a 400; an unknown engine or op is a
+/// 404. Elapsed seconds ride along — swaps and cold loads are patient ops.
+fn control_op(
+    stream: &mut TcpStream,
+    cfg: &Config,
+    ctrl: &dyn Controller,
+    name: &str,
+    op: &str,
+    body: &[u8],
+) {
+    let engine = cfg
+        .engines
+        .iter()
+        .find(|e| e.name.eq_ignore_ascii_case(name));
+    let Some(engine) = engine else {
+        json(
+            stream,
+            "404 Not Found",
+            &format!(r#"{{"error":"unknown engine: {name}"}}"#),
+        );
+        return;
+    };
+    let params: Value = if body.is_empty() {
+        json!({})
+    } else {
+        match serde_json::from_slice(body) {
+            Ok(v) => v,
+            Err(_) => {
+                json(stream, "400 Bad Request", r#"{"error":"bad request body"}"#);
+                return;
+            }
+        }
+    };
+
+    let started = std::time::Instant::now();
+    let result = match op {
+        "start" => ctrl.start(engine),
+        "stop" => ctrl.stop(engine),
+        "restart" => ctrl.restart(engine),
+        "swap" => {
+            let key = params
+                .get("key")
+                .and_then(Value::as_str)
+                .map(String::from)
+                .or_else(|| default_swap_key(engine));
+            match key {
+                Some(k) => ctrl.swap(engine, &k),
+                None => {
+                    json(stream, "400 Bad Request", r#"{"error":"swap needs a key"}"#);
+                    return;
+                }
+            }
+        }
+        "load" | "unload" => {
+            let model = params.get("model").and_then(Value::as_str);
+            match model {
+                Some(m) => {
+                    if op == "load" {
+                        ctrl.load_model(engine, m)
+                    } else {
+                        ctrl.unload_model(engine, m)
+                    }
+                }
+                None => {
+                    json(stream, "400 Bad Request", r#"{"error":"needs a model"}"#);
+                    return;
+                }
+            }
+        }
+        _ => {
+            json(
+                stream,
+                "404 Not Found",
+                &format!(r#"{{"error":"unknown op: {op}"}}"#),
+            );
+            return;
+        }
+    };
+
+    match result {
+        Ok(()) => json(
+            stream,
+            "200 OK",
+            &json!({
+                "ok": true,
+                "engine": engine.name,
+                "op": op,
+                "elapsed_s": started.elapsed().as_secs(),
+            })
+            .to_string(),
+        ),
+        Err(e) => json(
+            stream,
+            "502 Bad Gateway",
+            &json!({ "error": e.to_string(), "engine": engine.name, "op": op }).to_string(),
+        ),
     }
 }
 
@@ -187,9 +313,17 @@ impl Drop for Server {
     }
 }
 
-/// Bind and start accepting. The accept thread exits when `done` flips or
-/// the listener errors (Drop drops it, which closes the listener).
+/// Bind and start accepting with a live controller. The accept thread exits
+/// when `done` flips or the listener errors (Drop drops it, which closes the
+/// listener).
 fn start(cfg: Config, listener: TcpListener) -> Server {
+    let ctrl: std::sync::Arc<dyn Controller> =
+        std::sync::Arc::new(crate::control::Control::live(cfg.clone()));
+    start_with(cfg, listener, ctrl)
+}
+
+/// …or with an injected controller (tests swap in a fake).
+fn start_with(cfg: Config, listener: TcpListener, ctrl: std::sync::Arc<dyn Controller>) -> Server {
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     let done = Arc::new(AtomicBool::new(false));
     let cfg = Arc::new(cfg);
@@ -208,9 +342,10 @@ fn start(cfg: Config, listener: TcpListener) -> Server {
                 Ok((stream, _)) => {
                     stream.set_nonblocking(false).expect("stream blocking");
                     let cfg = Arc::clone(&cfg);
+                    let ctrl = Arc::clone(&ctrl);
                     std::thread::spawn(move || {
                         let mut stream = stream;
-                        route(&mut stream, &cfg);
+                        route(&mut stream, &cfg, &*ctrl);
                     });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -256,7 +391,9 @@ pub fn serve(cfg: &Config) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Engine;
     use crate::mock::{MockConfig, MockEngine};
+    use std::sync::Mutex;
 
     const TOKEN: &str = "test-token";
 
@@ -601,5 +738,309 @@ mod tests {
             assert!(body.contains(&format!("t{i} ")), "missing token {i}");
         }
         assert_eq!(body.matches("data: ").count(), 62); // 60 + timings + [DONE]
+    }
+
+    // ── control endpoints (4.2) ────────────────────────────────────────────
+
+    /// A scripted controller: records "op ENGINE arg", optionally fails.
+    struct FakeController {
+        log: Arc<Mutex<Vec<String>>>,
+        fail: Mutex<std::collections::BTreeMap<String, String>>,
+    }
+
+    impl FakeController {
+        fn new() -> (FakeController, Arc<Mutex<Vec<String>>>) {
+            let log = Arc::new(Mutex::new(Vec::new()));
+            (
+                FakeController {
+                    log: log.clone(),
+                    fail: Mutex::new(std::collections::BTreeMap::new()),
+                },
+                log,
+            )
+        }
+        fn fail_with(&mut self, key: &str, msg: &str) {
+            self.fail
+                .lock()
+                .unwrap()
+                .insert(key.to_string(), msg.to_string());
+        }
+        fn rec(&self, op: &str, engine: &Engine, arg: &str) -> crate::config::Result<()> {
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("{op} {} {arg}", engine.name));
+            match self
+                .fail
+                .lock()
+                .unwrap()
+                .get(&format!("{}:{op}", engine.name))
+            {
+                Some(msg) => Err(msg.as_str().into()),
+                None => Ok(()),
+            }
+        }
+    }
+
+    impl Controller for FakeController {
+        fn start(&self, e: &Engine) -> crate::config::Result<()> {
+            self.rec("start", e, "")
+        }
+        fn stop(&self, e: &Engine) -> crate::config::Result<()> {
+            self.rec("stop", e, "")
+        }
+        fn restart(&self, e: &Engine) -> crate::config::Result<()> {
+            self.rec("restart", e, "")
+        }
+        fn swap(&self, e: &Engine, key: &str) -> crate::config::Result<()> {
+            self.rec("swap", e, key)
+        }
+        fn load_model(&self, e: &Engine, model: &str) -> crate::config::Result<()> {
+            self.rec("load", e, model)
+        }
+        fn unload_model(&self, e: &Engine, model: &str) -> crate::config::Result<()> {
+            self.rec("unload", e, model)
+        }
+    }
+
+    /// Config with a SPLASH registry engine (temp registry + key file) and
+    /// an LLAMA api engine; token gate on.
+    fn control_fixture(tag: &str) -> (Config, TempDir) {
+        use crate::config::{Engine, ModelSource, Service};
+        let dir =
+            std::env::temp_dir().join(format!("switchchat-ctl-web-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("registry.json"),
+            serde_json::json!({
+                "default": "alpha",
+                "models": {
+                    "alpha": { "model": "local/alpha", "served_name": "Alpha" },
+                    "beta":  { "model": "local/beta",  "served_name": "Beta" }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("token"), format!("{TOKEN}\n")).unwrap();
+        let cfg = Config {
+            listen: "127.0.0.1".into(),
+            port: 0,
+            token_file: Some(dir.join("token").display().to_string()),
+            api_key_file: None,
+            engines: vec![
+                Engine {
+                    name: "SPLASH".into(),
+                    short: "s".into(),
+                    host: "localhost".into(),
+                    port: 8082,
+                    models: ModelSource::Registry {
+                        file: dir.join("registry.json").display().to_string(),
+                        current_key_file: Some(dir.join("current-key").display().to_string()),
+                    },
+                    service: Service {
+                        launchd: Some("com.local.splash-server".into()),
+                        systemd: None,
+                    },
+                    log: None,
+                    post_swap: vec![],
+                },
+                Engine {
+                    name: "LLAMA.CPP".into(),
+                    short: "l".into(),
+                    host: "localhost".into(),
+                    port: 8080,
+                    models: ModelSource::Api("/v1/models".into()),
+                    service: Service {
+                        launchd: Some("com.local.llama-server".into()),
+                        systemd: None,
+                    },
+                    log: None,
+                    post_swap: vec![],
+                },
+            ],
+        };
+        (cfg, TempDir(dir))
+    }
+
+    fn post_json(port: u16, path: &str, body: &str, token: Option<&str>) -> (u16, String) {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let req = format!(
+            "POST {path} HTTP/1.1\r\nHost: x\r\n{}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            token
+                .map(|t| format!("Authorization: Bearer {t}\r\n"))
+                .unwrap_or_default(),
+            body.len()
+        );
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+        let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+        let status: u16 = head
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        (status, body.to_string())
+    }
+
+    #[test]
+    fn control_ops_route_and_record() {
+        let (cfg, _dir) = control_fixture("ops");
+        let (ctrl, log) = FakeController::new();
+        let server = start_with(
+            cfg,
+            TcpListener::bind("127.0.0.1:0").unwrap(),
+            Arc::new(ctrl),
+        );
+
+        for op in ["start", "stop", "restart"] {
+            let (status, body) = post_json(
+                server.port(),
+                &format!("/api/engines/LLAMA.CPP/{op}"),
+                "",
+                Some(TOKEN),
+            );
+            assert_eq!(status, 200, "{op}: {body}");
+            let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(v["ok"], true);
+            assert_eq!(v["op"], op);
+            assert_eq!(v["engine"], "LLAMA.CPP");
+        }
+        assert_eq!(
+            log.lock().unwrap().clone(),
+            vec![
+                "start LLAMA.CPP ".to_string(),
+                "stop LLAMA.CPP ".to_string(),
+                "restart LLAMA.CPP ".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn swap_carries_the_key_or_defaults() {
+        let (cfg, _dir) = control_fixture("swap");
+        let (ctrl, log) = FakeController::new();
+        let server = start_with(
+            cfg,
+            TcpListener::bind("127.0.0.1:0").unwrap(),
+            Arc::new(ctrl),
+        );
+
+        let (status, _) = post_json(
+            server.port(),
+            "/api/engines/SPLASH/swap",
+            r#"{"key":"beta"}"#,
+            Some(TOKEN),
+        );
+        assert_eq!(status, 200);
+        let (status, _) = post_json(server.port(), "/api/engines/SPLASH/swap", "{}", Some(TOKEN));
+        assert_eq!(status, 200);
+
+        assert_eq!(
+            log.lock().unwrap().clone(),
+            vec![
+                "swap SPLASH beta".to_string(),
+                "swap SPLASH alpha".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn load_unload_need_a_model() {
+        let (cfg, _dir) = control_fixture("load");
+        let (ctrl, log) = FakeController::new();
+        let server = start_with(
+            cfg,
+            TcpListener::bind("127.0.0.1:0").unwrap(),
+            Arc::new(ctrl),
+        );
+
+        let (status, body) = post_json(
+            server.port(),
+            "/api/engines/LLAMA.CPP/load",
+            "{}",
+            Some(TOKEN),
+        );
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("needs a model"));
+
+        let (status, _) = post_json(
+            server.port(),
+            "/api/engines/LLAMA.CPP/load",
+            r#"{"model":"m1"}"#,
+            Some(TOKEN),
+        );
+        assert_eq!(status, 200);
+        let (status, _) = post_json(
+            server.port(),
+            "/api/engines/LLAMA.CPP/unload",
+            r#"{"model":"m1"}"#,
+            Some(TOKEN),
+        );
+        assert_eq!(status, 200);
+
+        assert_eq!(
+            log.lock().unwrap().clone(),
+            vec![
+                "load LLAMA.CPP m1".to_string(),
+                "unload LLAMA.CPP m1".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn control_404s_and_the_gate() {
+        let (cfg, _dir) = control_fixture("404");
+        let (ctrl, _log) = FakeController::new();
+        let server = start_with(
+            cfg,
+            TcpListener::bind("127.0.0.1:0").unwrap(),
+            Arc::new(ctrl),
+        );
+
+        // unknown engine
+        let (status, body) = post_json(server.port(), "/api/engines/NOPE/start", "", Some(TOKEN));
+        assert_eq!(status, 404);
+        assert!(body.contains("unknown engine"));
+
+        // unknown op
+        let (status, body) = post_json(
+            server.port(),
+            "/api/engines/LLAMA.CPP/frobnicate",
+            "",
+            Some(TOKEN),
+        );
+        assert_eq!(status, 404);
+        assert!(body.contains("unknown op"));
+
+        // the gate applies
+        let (status, _) = post_json(server.port(), "/api/engines/LLAMA.CPP/start", "", None);
+        assert_eq!(status, 401);
+    }
+
+    #[test]
+    fn a_failed_op_is_a_502_with_the_message() {
+        let (cfg, _dir) = control_fixture("fail");
+        let mut ctrl = FakeController::new().0;
+        ctrl.fail_with("SPLASH:swap", "Beta-Served did not announce within 300s");
+        let server = start_with(
+            cfg,
+            TcpListener::bind("127.0.0.1:0").unwrap(),
+            Arc::new(ctrl),
+        );
+        let (status, body) = post_json(
+            server.port(),
+            "/api/engines/SPLASH/swap",
+            r#"{"key":"beta"}"#,
+            Some(TOKEN),
+        );
+        assert_eq!(status, 502);
+        assert!(body.contains("did not announce"), "{body}");
+        assert!(body.contains("\"op\":\"swap\""));
     }
 }

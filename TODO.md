@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `4.2 · control endpoints`
+**▶ Next up:** `3.5 · settings drawer + switch-gate`
 
 ---
 
@@ -97,10 +97,11 @@
   - **deps:** 2.3, 3.2
   - **✓ 2026-06-11** — fetch → reader → SSE parse in the browser (relay stays a pure pipe). Thinking block: live+expanded while reasoning, auto-collapses on first content (`◦ thought · 1.2k tokens ▸`), manual toggle wins (`thinkingTouched`), persisted per message. Stats strip from the engine's own `timings` (tok/s · prompt · cache · draft). Stop = `AbortController` → the §6 cascade. rAF-throttled render of the streaming node only; auto-scroll only when near bottom. 401 mid-chat re-prompts. SSE state machine verified headlessly in node (garbage-tolerant). No model selection → picker flash instead of a dead send.
 
-- [ ] **3.4 · sessions + multi-engine threads**
+- [x] **3.4 · sessions + multi-engine threads**
   - **Do:** persist threads (per-message engine/model tags, per-thread selection); stop / regenerate (edit-last is a nice-to-have).
   - **Done when:** a thread survives reload; switching engine mid-thread works; stop / regenerate behave.
   - **deps:** 3.3
+  - **✓ 2026-06-11** — mostly shipped under 3.1–3.3 (persistence, per-thread selection, stop-as-abort). Added: **regenerate** — `↻ regenerate` on the last assistant message; `send()` split into the input path + `dispatch(t)` (the stream half both land in); regenerate drops everything after the last user message and re-dispatches, behind the same send-gate. Engine-switch mid-thread works by construction (picker selection is per-thread; the whole history goes to the selected engine). Edit-last: deferred (nice-to-have).
 
 - [ ] **3.5 · settings drawer + switch-gate**
   - **Do:** params + reasoning-effort + system prompt + theme; the Splash swap-gate popup (design.md §4.3).
@@ -117,10 +118,11 @@
   - **deps:** 1.1
   - **✓ 2026-06-11** — `src/control.rs`: `Controller` trait over three injectable primitives (`Cmd`/`Http`/`Clock`) — the tests assert *sequences* against fakes, not wiring. Lifecycle via launchd (print → kickstart / bootstrap / bootout / kickstart -k), the §4.3 swap (key file → restart → post_swap → poll-until-served, 2s/300s), load/unload with router→oMLX API fallback (Splash answers neither — correct, it loads via swap). Port contention: **dropped** (stale from the preprod era; the header says so). 14 fake-controller tests; `switchchat ctl <op> <engine> [arg]`. Live: `ctl start LLAMA.CPP` ✓ 0.3s · `ctl load SPLASH` → graceful router-404/omlx-404 ✓ · `ctl swap SPLASH atomicchat-qwen4` (same model) → full sequence ✓ 15s, served announced. **40 tests.**
 
-- [ ] **4.2 · control endpoints**
+- [x] **4.2 · control endpoints** *(server side; the popup wiring is 3.5)*
   - **Do:** `POST /api/engines/:name/{start,stop,restart,swap}` (token-gated); wire the swap-gate popup to it.
   - **Done when:** the web can start/stop/swap engines; the popup drives a real Splash swap (pi-sync stays in step).
   - **deps:** 4.1, 3.5
+  - **✓ 2026-06-11 (server)** — `POST /api/engines/:name/{start,stop,restart,swap,load,unload}`, controller **injected into the router** (`start_with`) so 5 endpoint tests run against a fake. Failed op → 502 with the controller's message (the popup will show it verbatim); swap key from `{key}` or the registry default. Live: gate/404s/double-404 passthrough + a **real stop→start round-trip that found two launchd bugs**: `bootstrap` only *loads* the job (RunAtLoad=false → nothing runs; must kickstart after), and bootstrap's domain-target is `gui/<uid>` — the service id lives in the plist path, not the domain. The 4.1 fake tests had asserted the *shape* of the wrong call. The popup completes the done-when with 3.5.
 
 - [ ] **4.3 · `switchchat tui` (ratatui cockpit)**
   - **Do:** the engine cockpit over the control module + engine status; replaces the Python TUI.
