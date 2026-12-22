@@ -362,6 +362,39 @@ Sidebar: list / new / rename / delete. The active engine+model is stored per thr
 - **No framework, no bundler, no `node_modules`.** Mirror Llama Chat's *behavior*,
   not its SvelteKit toolchain.
 
+### 4.10 Tools — display + loop
+
+Engines host the tools: llama-server (`--mcp-servers-config`) and oMLX
+(`--mcp-config`) each spawn MCP stdio servers (SearXNG search, fetch) and
+expose them. Both are **client-executes** loops — the engine returns
+`tool_calls`, the client runs them and re-sends. switchchat is the loop
+driver and the display, never the agent runtime.
+
+The contract was probed, not guessed (conversation.md):
+
+| step | llama.cpp | oMLX |
+|---|---|---|
+| list tools | `GET /tools` → `{tool, definition}` (OpenAI function) | `GET /v1/mcp/tools` |
+| request carries | `tools: [definitions]` | same |
+| stream | incremental `delta.tool_calls` (id+name first, argument fragments after), `finish_reason: "tool_calls"`, content empty | same shape |
+| execute | `POST /tools {tool, arguments}` → `{plain_text_response}` | `POST /v1/mcp/execute {tool_name, arguments}` |
+| loop | append assistant(tool_calls) + `{role:"tool", tool_call_id, content}`, re-send | same |
+
+- **Two pass-through endpoints** (§5.1): the engine key lives server-side, so
+  the browser reaches the tool plane through switchchat — same family as the
+  control endpoints. The per-engine path mapping lives in the resolver (the
+  router→oMLX fallback pattern already in `control.rs`).
+- **The browser loop** in `dispatch()`: send with tools → `finish_reason:
+  tool_calls` → chip → execute → append → re-send → until a normal finish.
+- **The chip** is the thinking block's sibling: collapsible, live during the
+  loop — `🔍 web_search · {query}`. The `delta.tool_calls` accumulation lives
+  in `handleSSEEvent`'s pure half (§4.5's testability rule) — the incremental
+  shape is known, so it is node-testable without a DOM.
+- **Splash** has no tool plane — display only, if it ever emits tool deltas.
+- **Attachments** (images, files) are v2: the pipe is already shape-compatible
+  (`content` as parts passes through untouched); it is a frontend + dispatch
+  story when wanted.
+
 ---
 
 ## 5. API surface
@@ -379,6 +412,10 @@ Sidebar: list / new / rename / delete. The active engine+model is stored per thr
 | `POST` | `/api/engines/:name/start` | *(v2)* start | token |
 | `POST` | `/api/engines/:name/stop` | *(v2)* stop | token |
 | `POST` | `/api/engines/:name/restart` | *(v2)* restart | token |
+| `POST` | `/api/engines/:name/load` | *(v2)* `{model}` — load a model | token |
+| `POST` | `/api/engines/:name/unload` | *(v2)* `{model}` — unload | token |
+| `GET` | `/api/engines/:name/tools` | *(v2)* the engine's tool list (definitions) — §4.10 | token |
+| `POST` | `/api/engines/:name/tool-execute` | *(v2)* `{tool, arguments}` → `{content}` — §4.10 | token |
 
 v1 ships `/`, `/api/health`, `/api/engines`, `/api/chat`. The `:name/*` control
 endpoints arrive with v2 (the control module already exists for `ctl`/`tui`).
@@ -424,7 +461,9 @@ switchchat resolves `engine` → base URL, builds the upstream body
 | engine | `GET /v1/models` (+ `Authorization`) | catalog + model state |
 | engine | `POST /v1/chat/completions` (`stream:true`, + key) | the relay |
 | router | `GET /models/sse` *(optional)* | live load-state push |
-| oMLX | admin endpoint *(build-time)* | resident-model set |
+| router | `GET /tools` · `POST /tools {tool, arguments}` | tool list · execute (§4.10) |
+| oMLX | `GET /v1/models/status` | resident-model set |
+| oMLX | `GET /v1/mcp/tools` · `POST /v1/mcp/execute` | tool list · execute (§4.10) |
 | OS | `launchctl print / bootstrap / bootout / kickstart` | control seam (macOS) |
 | OS | `systemctl --user …` *(later)* | control seam (Linux) |
 | file | registry `current_key_file` write + `post_swap` | Splash swap |

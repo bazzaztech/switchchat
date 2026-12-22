@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `4.4 · packaging & release`
+**▶ Next up:** `4.6 · tools — display + loop`
 
 ---
 
@@ -130,6 +130,12 @@
   - **Done when:** the TUI shows and controls the engines; the Python TUI retires to a tag.
   - **deps:** 4.1
   - **✓ 2026-06-11** — `src/tui.rs`: poller thread (2s, same `Catalog::build` as the web) + 250ms event loop + one op at a time through `Control::live` (start/stop/restart, load/unload, swap on registry rows). Flat cursor space (engine rows + model rows), live dots, log notebook, keymap. **7 new tests** — rows/clamp, key→op mapping, busy-swallow, quit keys, vanished-engine shaping, and two `TestBackend` render assertions (no TTY needed). The test *caught a real gap*: `w` on an engine row was a silent no-op → now logs "pick a model row first". Live smoke via `script` pty: engines, states, cursor, polling, clean exit ✓. Python TUI: superseded; wherever it lives, tag it in the 4.4 cleanup. **52 tests.**
+
+- [ ] **4.6 · tools — display + loop**
+  - **Do:** the engine tool plane in the chat: `GET/POST /api/engines/:name/tools` + `/tool-execute` pass-throughs (llama.cpp `/tools` ↔ oMLX `/v1/mcp/*` mapping), the browser agentic loop in `dispatch()` (send with tools → tool_calls → execute → append → re-send), and the tool chip (the thinking block's sibling; `delta.tool_calls` accumulation in `handleSSEEvent`'s pure half, node-tested).
+  - **Done when:** a "search the web" prompt on llama.cpp shows the tool chip, the searxng result rides back in the loop, and the final answer cites real data (no hallucinated weather); oMLX's MCP tools loop the same way.
+  - **deps:** 2.3 (relay — unchanged, pure pipe), 3.3 (the parser split)
+  - **The contract (probed, not guessed):** `GET /tools` → `{tool, definition}` (OpenAI function); the request carries `tools`; the stream: incremental `delta.tool_calls` (id+name first, argument fragments after) + `finish_reason: "tool_calls"`, content empty; `POST /tools {tool, arguments}` → `{plain_text_response}`. oMLX: `/v1/mcp/tools` + `/v1/mcp/execute {tool_name, arguments}`. Both engines host the MCP servers (llama `--mcp-servers-config`, oMLX `--mcp-config`); switchchat is the loop driver and the display, never the agent runtime. Evidence + the recon story: conversation.md. Attachments → v2 (the pipe is already shape-compatible).
 
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; GitHub Actions on `v*` tags (later).
