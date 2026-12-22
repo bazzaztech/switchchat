@@ -603,4 +603,4 @@ Carried from conversation.md §9, refined:
 
 *Next after this: a first `engines.json` for the four engines, then the `config` +
 `engine` modules, then the relay against a mock engine — or keep documenting
-(`user-guide.md`, `admin.md`) first. Ali's call.*
+(`user-guide.md`, `admin.md`) first. the owner's call.*
