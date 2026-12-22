@@ -15,7 +15,8 @@ readme = "README.md"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# ureq + ratatui arrive in later phases (engine probing, the relay, the TUI).
+ureq = "2"               # HTTP client — engine probing now, the relay in 2.x
+# ratatui arrives with the TUI (4.3).
 
 [profile.release]
 lto = true

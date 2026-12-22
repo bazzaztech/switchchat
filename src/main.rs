@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 mod config;
+mod engine;
 
 use std::path::PathBuf;
 

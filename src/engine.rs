@@ -1,0 +1,324 @@
+//! Engine reachability + model-state resolution (design.md §4.2).
+//!
+//! `probe` hits an engine's `/v1/models` and resolves each model's state:
+//!
+//! - **Api** sources (llama.cpp router, oMLX) — the router's entries carry a
+//!   `status.value`; `loaded` → `Loaded`, everything else → `Cold`. oMLX carries
+//!   no status, so its models resolve to `Cold` until the admin endpoint refines
+//!   them (open question — confirmed when `status` probes live in 1.4).
+//! - **Registry** sources (Splash) — the model list comes from the registry file;
+//!   the served key (key file, else registry default) is `Served`, the rest are
+//!   `Registry` (swap candidates). The registry is on disk, so its models are
+//!   listed even when the engine is down.
+//!
+//! The state resolvers are **pure functions over JSON** so they're unit-tested
+//! against canned fixtures; the HTTP wrapper (`fetch_models`) is exercised by the
+//! mock engine in 1.3.
+
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::config::{Config, Engine, ModelSource, expand_tilde};
+
+/// A model's load state (design.md §4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelState {
+    /// Splash's currently-served model.
+    Served,
+    /// Router model resident (`status.value == "loaded"`).
+    Loaded,
+    /// oMLX model in the LRU cache.
+    Resident,
+    /// Listed but not loaded — sending triggers an on-demand load.
+    Cold,
+    /// Splash registry entry not currently served — a swap candidate.
+    Registry,
+}
+
+impl ModelState {
+    /// The "green" states (served / loaded / resident); `false` for grey
+    /// (cold / registry). design.md §4.1.
+    pub fn active(&self) -> bool {
+        matches!(
+            self,
+            ModelState::Served | ModelState::Loaded | ModelState::Resident
+        )
+    }
+}
+
+/// One model + its resolved state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelInfo {
+    pub id: String,
+    pub state: ModelState,
+}
+
+/// One engine's live status.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EngineStatus {
+    pub up: bool,
+    pub models: Vec<ModelInfo>,
+}
+
+// ------------------------------------------------------------- state resolvers ----
+// Pure functions over JSON — the unit-testable core.
+
+/// Resolve states from a `GET /v1/models` body (router / oMLX).
+///
+/// Router entries carry `status.value` (`loaded` → `Loaded`, else `Cold`);
+/// oMLX entries carry no status → `Cold`.
+pub fn states_from_api_models(body: &Value) -> Vec<ModelInfo> {
+    body.get("data")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| {
+                    let id = m.get("id")?.as_str()?.to_string();
+                    let state = match m.pointer("/status/value").and_then(Value::as_str) {
+                        Some("loaded") => ModelState::Loaded,
+                        _ => ModelState::Cold,
+                    };
+                    Some(ModelInfo { id, state })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Resolve states from a Splash registry: the current key is `Served`, the rest
+/// are `Registry` (swap candidates). design.md §4.2 / §4.3.
+pub fn states_from_registry(registry: &Value, current: &str) -> Vec<ModelInfo> {
+    registry
+        .get("models")
+        .and_then(Value::as_object)
+        .map(|models| {
+            models
+                .iter()
+                .map(|(key, entry)| {
+                    let id = entry
+                        .get("served_name")
+                        .and_then(Value::as_str)
+                        .or_else(|| entry.get("model").and_then(Value::as_str))
+                        .unwrap_or(key.as_str())
+                        .to_string();
+                    let state = if key.as_str() == current {
+                        ModelState::Served
+                    } else {
+                        ModelState::Registry
+                    };
+                    ModelInfo { id, state }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The served Splash key: the key file's value if it names a registered model,
+/// else the registry default. (Mirrors the TUI's resolution.)
+pub fn resolve_current_key(current_key_file: &Option<String>, registry: &Value) -> String {
+    let default = registry
+        .get("default")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if let Some(f) = current_key_file {
+        if let Ok(k) = std::fs::read_to_string(expand_tilde(f)) {
+            let k = k.trim();
+            if registry.get("models").and_then(|m| m.get(k)).is_some() {
+                return k.to_string();
+            }
+        }
+    }
+    default.to_string()
+}
+
+// ------------------------------------------------------------------------- probe ----
+
+/// Probe one engine: reachability + resolved model states.
+pub fn probe(engine: &Engine, key: Option<&str>) -> EngineStatus {
+    let (up, body) = fetch_models(engine, key);
+    let models = match &engine.models {
+        ModelSource::Api(_) => body
+            .as_ref()
+            .map(states_from_api_models)
+            .unwrap_or_default(),
+        ModelSource::Registry {
+            file,
+            current_key_file,
+        } => read_registry(file)
+            .map(|reg| {
+                let current = resolve_current_key(current_key_file, &reg);
+                states_from_registry(&reg, &current)
+            })
+            .unwrap_or_default(),
+    };
+    EngineStatus { up, models }
+}
+
+/// Probe every engine (index-aligned with `cfg.engines`).
+pub fn probe_all(cfg: &Config) -> Vec<EngineStatus> {
+    let key = cfg.api_key().ok().flatten();
+    cfg.engines
+        .iter()
+        .map(|e| probe(e, key.as_deref()))
+        .collect()
+}
+
+/// `GET /v1/models` → `(up, body)`. `up` is true whenever the engine *responded*
+/// (even non-200); `body` is the parsed JSON when 200. A transport failure
+/// (refused / timeout / DNS) → `(false, None)`.
+fn fetch_models(engine: &Engine, key: Option<&str>) -> (bool, Option<Value>) {
+    let url = format!("{}/v1/models", engine.base_url());
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(2))
+        .timeout_read(Duration::from_secs(3))
+        .build();
+    let req = match key {
+        Some(k) => agent.get(&url).set("Authorization", &format!("Bearer {k}")),
+        None => agent.get(&url),
+    };
+    match req.call() {
+        Ok(resp) => {
+            let body = if resp.status() == 200 {
+                resp.into_string()
+                    .ok()
+                    .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            } else {
+                None
+            };
+            (true, body)
+        }
+        // responded with status >= 400 (e.g. 401) — up, but no catalog
+        Err(ureq::Error::Status(_, _)) => (true, None),
+        // transport failure — down
+        Err(_) => (false, None),
+    }
+}
+
+/// Read + parse a Splash registry file.
+fn read_registry(file: &str) -> Option<Value> {
+    let text = std::fs::read_to_string(expand_tilde(file)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn router_status_value() {
+        let body = json!({
+            "data": [
+                { "id": "loaded-model", "status": { "value": "loaded" } },
+                { "id": "unloaded-model", "status": { "value": "unloaded" } },
+                { "id": "loading-model", "status": { "value": "loading" } }
+            ]
+        });
+        let models = states_from_api_models(&body);
+        assert_eq!(models.len(), 3);
+        assert_eq!(
+            models[0],
+            ModelInfo {
+                id: "loaded-model".into(),
+                state: ModelState::Loaded
+            }
+        );
+        assert_eq!(models[1].state, ModelState::Cold); // unloaded → Cold
+        assert_eq!(models[2].state, ModelState::Cold); // loading → Cold (transient)
+    }
+
+    #[test]
+    fn omlx_without_status_is_cold() {
+        let body = json!({ "data": [ { "id": "mlx-model" } ] });
+        let models = states_from_api_models(&body);
+        assert_eq!(models.len(), 1);
+        // no status.value → Cold until the admin endpoint refines it
+        assert_eq!(models[0].state, ModelState::Cold);
+    }
+
+    #[test]
+    fn registry_served_vs_candidates() {
+        let reg = json!({
+            "default": "qwen4",
+            "models": {
+                "qwen4":   { "served_name": "AtomicChat-Qwen4" },
+                "glimmer": { "served_name": "Muse-Glimmer" },
+                "inkling": { "model": "local/inkling" }
+            }
+        });
+        let models = states_from_registry(&reg, "qwen4");
+        assert_eq!(models.len(), 3);
+
+        let served = models
+            .iter()
+            .find(|m| m.state == ModelState::Served)
+            .unwrap();
+        assert_eq!(served.id, "AtomicChat-Qwen4");
+
+        // inkling has no served_name → falls back to its model id
+        let inkling = models.iter().find(|m| m.id == "local/inkling").unwrap();
+        assert_eq!(inkling.state, ModelState::Registry);
+        assert_eq!(
+            models
+                .iter()
+                .filter(|m| m.state == ModelState::Registry)
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn resolve_current_key_file_then_default() {
+        let reg = json!({ "default": "qwen4", "models": { "qwen4": {}, "glimmer": {} } });
+
+        // no key file → registry default
+        assert_eq!(resolve_current_key(&None, &reg), "qwen4");
+
+        let dir = std::env::temp_dir().join("switchchat-test-curkey");
+        std::fs::create_dir_all(&dir).unwrap();
+        let kf = dir.join("splash-model");
+
+        // key file naming a registered model → that key
+        std::fs::write(&kf, "glimmer\n").unwrap();
+        assert_eq!(
+            resolve_current_key(&Some(kf.display().to_string()), &reg),
+            "glimmer"
+        );
+
+        // key file naming an unknown model → default
+        std::fs::write(&kf, "not-registered\n").unwrap();
+        assert_eq!(
+            resolve_current_key(&Some(kf.display().to_string()), &reg),
+            "qwen4"
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn model_state_active_states() {
+        assert!(ModelState::Served.active());
+        assert!(ModelState::Loaded.active());
+        assert!(ModelState::Resident.active());
+        assert!(!ModelState::Cold.active());
+        assert!(!ModelState::Registry.active());
+    }
+
+    /// Live sanity check (needs running engines): probe the configured engines
+    /// and print their status. Run with:
+    /// `cargo test -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_probe() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("engines.json");
+        let cfg = Config::from_path(&path).expect("engines.json parses");
+        let statuses = probe_all(&cfg);
+        for (engine, status) in cfg.engines.iter().zip(&statuses) {
+            println!("{} :{}  up={}", engine.name, engine.port, status.up);
+            for m in &status.models {
+                println!("    {:<46} {:?}", m.id, m.state);
+            }
+        }
+    }
+}

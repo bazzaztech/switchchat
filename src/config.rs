@@ -40,8 +40,6 @@ pub struct Engine {
     #[serde(default)]
     pub service: Service,
     #[serde(default)]
-    pub exclusive: bool,
-    #[serde(default)]
     pub log: Option<String>,
     #[serde(default)]
     pub post_swap: Vec<String>,
@@ -193,7 +191,6 @@ mod tests {
             llama.service.launchd.as_deref(),
             Some("com.local.llama-server")
         );
-        assert!(!llama.exclusive);
         assert!(llama.is_local());
 
         let splash = e["SPLASH"];
@@ -202,7 +199,6 @@ mod tests {
             splash.service.launchd.as_deref(),
             Some("com.local.splash-server")
         );
-        assert!(!splash.exclusive);
     }
 
     #[test]

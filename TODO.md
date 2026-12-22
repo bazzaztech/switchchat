@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `1.2 · engine module — reachability + model state`
+**▶ Next up:** `1.3 · mock engine (test harness)`
 
 ---
 
@@ -32,7 +32,7 @@
   - **Done when:** `cargo test` parses it; a test asserts the engines load with the right ports / hosts / services / model sources.
   - **deps:** —
 
-- [ ] **1.2 · engine module — reachability + model state**
+- [x] **1.2 · engine module — reachability + model state**
   - **Do:** `engine.rs`: probe each engine (`/health` or `/v1/models`, short timeout) → up/down; resolve model state (served / loaded / resident / cold / registry) per design.md §4.2.
   - **Done when:** unit tests resolve state from canned `/v1/models` fixtures (router `status.value`, splash registry, oMLX); the state machine is covered.
   - **deps:** 1.1
@@ -132,8 +132,8 @@
 |---|---|
 | `engines.json` location | 1.1 |
 | HTTP server crate | 2.1 |
-| oMLX resident-model endpoint | 1.2 |
-| llama.cpp `status.value` enum | 1.2 |
+| oMLX resident-model endpoint | open — oMLX → Cold until the admin endpoint is found |
+| llama.cpp `status.value` enum | 1.2 ✓ — `loaded` / `unloaded` |
 | token UX / loopback skip | 2.1 |
 | reasoning-effort placement | 3.5 |
 | code highlighting lib | 3.3 |
