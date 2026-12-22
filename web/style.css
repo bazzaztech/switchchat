@@ -401,7 +401,10 @@ html, body {
   top: 0;
   right: 0;
   bottom: 0;
-  width: 330px;
+  /* Wide enough for a full model id + state + its action buttons on one
+     line ("AtomicChat-Muse-Glimmer-…-Q4_K_M" alone runs ~340px at 12px);
+     92vw keeps narrow windows usable. */
+  width: min(560px, 92vw);
   background: var(--bg2);
   border-left: 1px solid var(--border);
   z-index: 80;

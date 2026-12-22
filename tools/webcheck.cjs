@@ -112,6 +112,13 @@ async function main() {
   d.getElementById("gear").click();
   check("drawer opens", cs("drawer") === "flex", cs("drawer"));
   check("drawer fields load", d.getElementById("set-token") !== null);
+  // NB: cs() returns .display — read the style object directly for width.
+  const drawerStyle = w.getComputedStyle(d.getElementById("drawer"));
+  check(
+    "drawer is wide enough for model rows",
+    parseInt(drawerStyle.width, 10) >= 480,
+    drawerStyle.width,
+  );
   d.getElementById("drawer-close").click();
   check("drawer closes", cs("drawer") === "none", cs("drawer"));
 
