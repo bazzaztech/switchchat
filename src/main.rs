@@ -10,9 +10,9 @@
 mod catalog;
 mod config;
 mod engine;
-
 #[cfg(test)]
 mod mock;
+mod server;
 
 use std::path::PathBuf;
 
@@ -28,9 +28,14 @@ fn main() {
         }
     };
 
-    // `status` is the only command so far; serve / tui / ctl land in 2.x and 4.x.
-    // No command → status (the sensible default).
+    // No command → status (the sensible default). serve / tui / ctl as they land.
     match command.as_deref() {
+        Some("serve") => {
+            server::serve(&cfg).unwrap_or_else(|e| {
+                eprintln!("switchchat: {e}");
+                std::process::exit(1);
+            });
+        }
         Some("status") | None => {
             let catalog = catalog::Catalog::build(&cfg);
             if json {
@@ -41,7 +46,7 @@ fn main() {
         }
         Some(other) => {
             eprintln!("switchchat: unknown command '{other}'");
-            eprintln!("usage: switchchat [status] [--json] [--config <path>]");
+            eprintln!("usage: switchchat [status|serve] [--json] [--config <path>]");
             std::process::exit(2);
         }
     }

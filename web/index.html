@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>switchchat</title>
+    <style>
+      body { font: 15px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 40rem; }
+      pre { background: #f2f2f2; padding: 0.75rem; overflow-x: auto; }
+    </style>
+  </head>
+  <body>
+    <h1>switchchat</h1>
+    <p>skeleton — session 2.2. The real UI lands in Phase 3.</p>
+    <pre id="out">loading…</pre>
+    <script>
+      const token = localStorage.getItem('switchchat.token') || prompt('switchchat token') || '';
+      localStorage.setItem('switchchat.token', token);
+      fetch('/api/engines', { headers: { Authorization: 'Bearer ' + token } })
+        .then(r => r.ok ? r.json() : Promise.reject(r.status))
+        .then(j => { document.getElementById('out').textContent = JSON.stringify(j, null, 2); })
+        .catch(e => { document.getElementById('out').textContent = 'error: ' + e; });
+    </script>
+  </body>
+</html>

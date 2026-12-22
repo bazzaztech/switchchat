@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `2.1 · HTTP server crate + web skeleton`
+**▶ Next up:** `2.3 · the chat relay (pure pipe)`
 
 ---
 
@@ -51,15 +51,17 @@
 
 ## Phase 2 — Relay & web (the hot path)
 
-- [ ] **2.1 · HTTP server crate + web skeleton**
+- [x] **2.1 · HTTP server + web skeleton**
   - **Do:** pick the server crate (micro-http / tiny_http / hand-rolled — design.md §2.2); wire it to serve the embedded `index.html` (stub), `GET /api/health`, and the token gate (§7).
   - **Done when:** `switchchat serve` boots; `GET /` returns the page; `/api/health` returns ok; an unauthenticated `/api/*` gets 401.
   - **deps:** 1.1
+  - **✓ 2026-06-11** — `src/server.rs`: **no crate** — `std::net::TcpListener` + thread-per-connection + hand-rolled request-line parse (the lean-profile bet; `micro-http` stays a drop-in candidate if the parser ever hurts). `include_str!` embeds `web/index.html` (stub prompts for the token, fetches `/api/engines`). Gate: `/` public, `/api/*` Bearer-token; **no token file → gate open** (dev escape hatch). `Server` handle binds `:0` in tests, drops to shut down. Verified live: 401 unauth, catalog through the gate, index public.
 
-- [ ] **2.2 · catalog endpoint**
+- [x] **2.2 · catalog endpoint**
   - **Do:** `GET /api/engines` — fan out `/v1/models` to every engine, merge with config + state, return the design.md §5.1 shape.
   - **Done when:** `GET /api/engines` (token) returns the grouped catalog with states; tested against the mock engine.
   - **deps:** 1.2, 2.1
+  - **✓ 2026-06-11** — `Catalog::build` → `to_json` straight through the gate; 3 server tests (health+gate matrix, public index, mock+dead engines through the endpoint). Live: LLAMA 14 / oMLX down / SPLASH 4.
 
 - [ ] **2.3 · the chat relay (pure pipe)**
   - **Do:** `POST /api/chat` — resolve engine, build the upstream body, pipe SSE through (flush per chunk, **no re-serialize**), polled read for abort (design.md §6).
@@ -131,9 +133,9 @@
 | Question | Resolved by |
 |---|---|
 | `engines.json` location | 1.1 |
-| HTTP server crate | 2.1 |
+| HTTP server crate | 2.1 ✓ — none; `std::net` + thread-per-conn + hand parse; micro-http is a later swap candidate |
 | oMLX resident-model endpoint | open — oMLX → Cold until the admin endpoint is found |
 | llama.cpp `status.value` enum | 1.2 ✓ — `loaded` / `unloaded` |
-| token UX / loopback skip | 2.1 |
+| token UX / loopback skip | 2.1 ✓ — gate open with no token file; the *browser* token UX (settings drawer, paste, remember) is 3.x |
 | reasoning-effort placement | 3.5 |
 | code highlighting lib | 3.3 |
