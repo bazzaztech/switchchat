@@ -276,10 +276,16 @@ fn run_op(op: &Op, engines: &[EngineCatalog], cfg: &Config) -> String {
 // ── rendering ─────────────────────────────────────────────────────────────
 
 fn state_glyph(state: &ModelState) -> (&'static str, Color) {
+    // Color is the family (in memory vs not — design.md's three green
+    // states); the shape carries the flavor (serving vs router-loaded vs
+    // oMLX-cached). Resident was orange once — an "evictable" warning in
+    // the color channel, right at the moment oMLX was answering — but
+    // oMLX's status has no serving flag, and the web picker counts
+    // resident as active. Green, like the design always said.
     match state {
         ModelState::Served => ("●", Color::Green),
         ModelState::Loaded => ("◐", Color::Green),
-        ModelState::Resident => ("◑", Color::Yellow),
+        ModelState::Resident => ("◑", Color::Green),
         ModelState::Cold => ("○", Color::DarkGray),
         ModelState::Registry => ("○", Color::DarkGray),
     }
@@ -400,8 +406,8 @@ fn ui(f: &mut Frame<'_>, app: &App) {
                 Span::styled("served · ", dim),
                 Span::styled("◐ ", Style::new().fg(Color::Green)),
                 Span::styled("loaded · ", dim),
-                Span::styled("◑ ", Style::new().fg(Color::Yellow)),
-                Span::styled("resident (oMLX cache, evictable) · ", dim),
+                Span::styled("◑ ", Style::new().fg(Color::Green)),
+                Span::styled("resident (oMLX cache) · ", dim),
                 Span::styled("○ ", dim),
                 Span::styled("cold / registry", dim),
             ]),
@@ -665,7 +671,7 @@ mod tests {
         assert!(s.contains("served"), "state label");
         assert!(s.contains("swap"), "keymap mentions swap");
         assert!(s.contains("quit"), "keymap mentions quit");
-        assert!(s.contains("evictable"), "state legend explains ◑");
+        assert!(s.contains("oMLX"), "state legend explains ◑");
         assert!(s.contains("engines"), "list block title");
     }
 
