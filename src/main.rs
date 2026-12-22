@@ -9,6 +9,7 @@
 
 mod catalog;
 mod config;
+mod control;
 mod engine;
 #[cfg(test)]
 mod mock;
@@ -19,7 +20,7 @@ use std::path::PathBuf;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (command, config_path, json) = parse_args(&args);
+    let (command, rest, config_path, json) = parse_args(&args);
 
     let cfg = match config::Config::load(config_path.as_deref()) {
         Ok(c) => c,
@@ -37,6 +38,7 @@ fn main() {
                 std::process::exit(1);
             });
         }
+        Some("ctl") => run_ctl(&cfg, &rest),
         Some("status") | None => {
             let catalog = catalog::Catalog::build(&cfg);
             if json {
@@ -47,10 +49,96 @@ fn main() {
         }
         Some(other) => {
             eprintln!("switchchat: unknown command '{other}'");
-            eprintln!("usage: switchchat [status|serve] [--json] [--config <path>]");
+            eprintln!("usage: switchchat [status|serve|ctl] [--json] [--config <path>]");
             std::process::exit(2);
         }
     }
+}
+
+/// `switchchat ctl <op> <engine> [model-or-key]` — the control seam's CLI
+/// face (design.md §2.3). Same module the v2 endpoints and the TUI read.
+fn run_ctl(cfg: &config::Config, rest: &[String]) {
+    use control::Controller as _;
+    let usage = || {
+        eprintln!(
+            "usage: switchchat ctl <start|stop|restart|swap|load|unload> <engine> [model-or-key]"
+        );
+        std::process::exit(2);
+    };
+    let Some(op) = rest.first() else { usage() };
+    let Some(name) = rest.get(1) else { usage() };
+    let engine = cfg
+        .engines
+        .iter()
+        .find(|e| e.name.eq_ignore_ascii_case(name))
+        .unwrap_or_else(|| {
+            eprintln!("switchchat: unknown engine '{name}'");
+            std::process::exit(2);
+        });
+
+    let ctrl = control::Control::live(cfg.clone());
+    let started = std::time::Instant::now();
+    let result = match op.as_str() {
+        "start" => ctrl.start(engine),
+        "stop" => ctrl.stop(engine),
+        "restart" => ctrl.restart(engine),
+        "swap" => {
+            // no key → the registry's default
+            let key = match rest.get(2) {
+                Some(k) => k.clone(),
+                None => {
+                    let (reg, _) = match registry_default(engine) {
+                        Some(r) => r,
+                        None => {
+                            eprintln!("switchchat: swap needs a key (or a registry default)");
+                            std::process::exit(2);
+                        }
+                    };
+                    reg
+                }
+            };
+            ctrl.swap(engine, &key)
+        }
+        "load" | "unload" => {
+            let Some(model) = rest.get(2) else { usage() };
+            if op == "load" {
+                ctrl.load_model(engine, model)
+            } else {
+                ctrl.unload_model(engine, model)
+            }
+        }
+        other => {
+            eprintln!("switchchat: unknown ctl op '{other}'");
+            usage()
+        }
+    };
+
+    match result {
+        Ok(()) => {
+            let elapsed = started.elapsed().as_secs();
+            let when = if elapsed >= 2 {
+                format!("  ({elapsed}s)")
+            } else {
+                String::new()
+            };
+            println!("switchchat: {op} {} ✓{when}", engine.name);
+        }
+        Err(e) => {
+            eprintln!("switchchat: {op} {}: {e}", engine.name);
+            std::process::exit(1);
+        }
+    }
+}
+
+/// The registry's `default` key, for `ctl swap ENGINE` with no key.
+fn registry_default(engine: &config::Engine) -> Option<(String, ())> {
+    let config::ModelSource::Registry { file, .. } = &engine.models else {
+        return None;
+    };
+    let text = std::fs::read_to_string(config::expand_tilde(file)).ok()?;
+    let reg: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let default = reg.get("default")?.as_str()?.to_string();
+    Some((default, ()))
 }
 
 /// Human-readable status: one line per engine + its models with state dots.
@@ -71,9 +159,11 @@ fn print_status(catalog: &catalog::Catalog) {
     }
 }
 
-/// Minimal arg parse: an optional subcommand + `--config <path>` + `--json`.
-fn parse_args(args: &[String]) -> (Option<String>, Option<PathBuf>, bool) {
+/// Minimal arg parse: an optional subcommand + trailing positionals +
+/// `--config <path>` + `--json`.
+fn parse_args(args: &[String]) -> (Option<String>, Vec<String>, Option<PathBuf>, bool) {
     let mut command: Option<String> = None;
+    let mut rest: Vec<String> = Vec::new();
     let mut config_path: Option<PathBuf> = None;
     let mut json = false;
     let mut i = 0;
@@ -92,9 +182,12 @@ fn parse_args(args: &[String]) -> (Option<String>, Option<PathBuf>, bool) {
             s if !s.starts_with('-') && command.is_none() => {
                 command = Some(s.to_string());
             }
+            s if !s.starts_with('-') => {
+                rest.push(s.to_string());
+            }
             _ => {}
         }
         i += 1;
     }
-    (command, config_path, json)
+    (command, rest, config_path, json)
 }

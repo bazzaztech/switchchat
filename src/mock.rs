@@ -254,7 +254,7 @@ fn respond_chat_chunked(stream: &mut TcpStream, cfg: &MockConfig) {
     out.extend_from_slice(
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
     );
-    let mut frame = |event: &str, out: &mut Vec<u8>| {
+    let frame = |event: &str, out: &mut Vec<u8>| {
         out.extend_from_slice(format!("{:x}\r\n{event}\r\n", event.len()).as_bytes());
     };
 

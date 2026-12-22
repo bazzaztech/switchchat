@@ -257,7 +257,6 @@ pub fn serve(cfg: &Config) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::mock::{MockConfig, MockEngine};
-    use std::io::Write as _;
 
     const TOKEN: &str = "test-token";
 

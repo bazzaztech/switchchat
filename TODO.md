@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `3.4 · sessions + multi-engine threads`
+**▶ Next up:** `4.2 · control endpoints`
 
 ---
 
@@ -111,10 +111,11 @@
 
 ## Phase 4 — Control, TUI & packaging (v2)
 
-- [ ] **4.1 · control module + Controller seam**
+- [x] **4.1 · control module + Controller seam**
   - **Do:** `control.rs` — start/stop/restart (launchd), port contention, splash swap (key file + kickstart + post_swap + wait-for-served), behind a `Controller` trait (fake for tests).
   - **Done when:** fake-controller tests cover start/stop/swap/contention; `switchchat ctl` drives the real launchd engines.
   - **deps:** 1.1
+  - **✓ 2026-06-11** — `src/control.rs`: `Controller` trait over three injectable primitives (`Cmd`/`Http`/`Clock`) — the tests assert *sequences* against fakes, not wiring. Lifecycle via launchd (print → kickstart / bootstrap / bootout / kickstart -k), the §4.3 swap (key file → restart → post_swap → poll-until-served, 2s/300s), load/unload with router→oMLX API fallback (Splash answers neither — correct, it loads via swap). Port contention: **dropped** (stale from the preprod era; the header says so). 14 fake-controller tests; `switchchat ctl <op> <engine> [arg]`. Live: `ctl start LLAMA.CPP` ✓ 0.3s · `ctl load SPLASH` → graceful router-404/omlx-404 ✓ · `ctl swap SPLASH atomicchat-qwen4` (same model) → full sequence ✓ 15s, served announced. **40 tests.**
 
 - [ ] **4.2 · control endpoints**
   - **Do:** `POST /api/engines/:name/{start,stop,restart,swap}` (token-gated); wire the swap-gate popup to it.
