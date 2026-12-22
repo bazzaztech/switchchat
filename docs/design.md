@@ -340,7 +340,12 @@ Sidebar: list / new / rename / delete. The active engine+model is stored per thr
 ### 4.8 Send / stop / regenerate
 
 - **Send** — POST `/api/chat` with the thread history + active selection; stream the
-  reply in.
+  reply in. **Send requires an active selection** (`served`/`loaded`/`resident`):
+  a cold or registry model is loaded/swapped *on purpose* — from the settings
+  section — never by accident via a chat send. The send button disables with a
+  reason tooltip otherwise. (Owner decision, post-3.3: the router's cold-load
+  behavior is murky — the load-triggering request may come back empty — and
+  Splash registry picks need the gate anyway. Explicit control beats magic.)
 - **Stop** — abort the fetch; the relay's downstream write fails (broken pipe) and
   the upstream read stops (§6).
 - **Regenerate** — re-send the last user message (drops the last assistant reply).

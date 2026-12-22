@@ -131,6 +131,11 @@
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds.
   - **deps:** phase 2 + 3 working
 
+- [ ] **4.5 · settings: model load / unload**
+  - **Do:** a settings section that loads and unloads models explicitly — router `/models/load` + `/models/unload`, Splash via the swap-gate (§4.3), oMLX per its admin API. Send already requires an active selection (§4.8), so this is where cold models get warmed on purpose.
+  - **Done when:** a cold model loads from settings and the send button enables without a page reload; unload frees a slot.
+  - **deps:** 4.1, 4.2
+
 ---
 
 ## Open questions (consumed as they're resolved)

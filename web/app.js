@@ -310,11 +310,11 @@ async function send() {
   if (streamCtl) return; // streaming — the button is stop now
   const text = $input.value.trim();
   if (!text) return;
-  const t = ensureSession(); // typing from a cold browser just works
-  if (!t.engine || !t.model) {
+  if (sendBlockReason()) {
     flashPicker();
-    return;
+    return; // cold/registry/unknown/no-selection — load it on purpose
   }
+  const t = ensureSession(); // typing from a cold browser just works
 
   t.messages.push({ role: "user", content: text, ts: Date.now() });
   if (t.title === "New chat") {
@@ -475,6 +475,7 @@ function finalizeStream() {
   setSendStreaming(false);
   persistThreads(); // the reply (or its partial) is in the thread now
   render();
+  updateSendButton();
 }
 
 function setSendStreaming(on) {
@@ -523,6 +524,11 @@ document.getElementById("theme-toggle").onclick = () => {
 // picking a model sets the thread's target for the next send. It starts
 // nothing, loads nothing. (The switch-gate popup, 3.5, is the one exception
 // by design.)
+//
+// …and **send requires an active selection**: `served`/`loaded`/`resident`
+// only. A cold or registry model is loaded/swapped on purpose — from the
+// settings section — never by accident via a chat send. The send button
+// disables with a reason.
 
 const $picker = document.getElementById("picker");
 let catalog = null; // last /api/engines payload
@@ -530,6 +536,32 @@ let catalogError = null; // "unauthorized" / "error NNN" / null
 let pickerOpen = false;
 
 const ACTIVE_STATES = ["served", "loaded", "resident"];
+
+/// The selected model's state, or why we can't tell:
+/// null = nothing selected · "unknown" = not in the catalog
+/// "down" = engine stopped · else the model's state string.
+function selectedModelState() {
+  const t = activeThread();
+  if (!t || !t.engine || !t.model) return null;
+  if (!catalog) return "unknown";
+  const e = catalog.engines.find((x) => x.name === t.engine);
+  if (!e) return "unknown";
+  if (!e.up) return "down";
+  const m = e.models.find((x) => x.id === t.model);
+  return m ? m.state : "unknown";
+}
+
+const SENDABLE = ACTIVE_STATES;
+
+function sendBlockReason() {
+  const st = selectedModelState();
+  if (st === null) return "select a model first";
+  if (st === "unknown") return "model state unknown — open the picker to refresh";
+  if (st === "down") return "engine stopped";
+  if (st === "cold") return "model is cold — load it first (controls land in settings)";
+  if (st === "registry") return "model not served — the switch-gate lands in 3.5";
+  return null; // sendable
+}
 
 function authHeaders() {
   return state.settings.token
@@ -601,6 +633,19 @@ function renderPicker() {
   };
   $picker.append(btn);
   if (pickerOpen) $picker.append(pickerPanel());
+  updateSendButton();
+}
+
+/// The send button: live only when the selection is sendable (or a stream
+/// is running — then it's the stop button, always live).
+function updateSendButton() {
+  if (streamCtl) {
+    $send.disabled = false;
+    return;
+  }
+  const reason = sendBlockReason();
+  $send.disabled = reason !== null;
+  $send.title = reason || "Send";
 }
 
 function pickerPanel() {
