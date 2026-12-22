@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `3.3 · streaming chat + thinking blocks`
+**▶ Next up:** `3.4 · sessions + multi-engine threads`
 
 ---
 
@@ -91,10 +91,11 @@
   - **deps:** 2.2, 3.1
   - **✓ 2026-06-11** — top-bar dropdown: grouped per engine (dot + name + port + count), model rows with state dots (`served`/`loaded`/`resident` green, rest grey), down engines greyed + "engine stopped" note, selected row ✓. Selection persists per thread (§4.4) and the button reflects it. 401 → token prompt → save → retry. Refresh on open + manual ⟳. Zero server changes — the catalog DTO already had everything.
 
-- [ ] **3.3 · streaming chat + thinking blocks**
+- [x] **3.3 · streaming chat + thinking blocks**
   - **Do:** send via `/api/chat`, parse SSE (`ReadableStream`), render content + the collapsible thinking block (live → auto-collapse), stats strip from `timings`.
   - **Done when:** a message streams from the mock/real engine; thinking renders live then collapses; tok/s displays.
   - **deps:** 2.3, 3.2
+  - **✓ 2026-06-11** — fetch → reader → SSE parse in the browser (relay stays a pure pipe). Thinking block: live+expanded while reasoning, auto-collapses on first content (`◦ thought · 1.2k tokens ▸`), manual toggle wins (`thinkingTouched`), persisted per message. Stats strip from the engine's own `timings` (tok/s · prompt · cache · draft). Stop = `AbortController` → the §6 cascade. rAF-throttled render of the streaming node only; auto-scroll only when near bottom. 401 mid-chat re-prompts. SSE state machine verified headlessly in node (garbage-tolerant). No model selection → picker flash instead of a dead send.
 
 - [ ] **3.4 · sessions + multi-engine threads**
   - **Do:** persist threads (per-message engine/model tags, per-thread selection); stop / regenerate (edit-last is a nice-to-have).

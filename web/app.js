@@ -212,56 +212,282 @@ function renderMessage(m) {
   const isUser = m.role === "user";
   wrap.className =
     "msg " + (isUser ? "msg-user" : "msg-assistant") + (m.stub ? " stub" : "");
+  wrap.innerHTML = msgHTML(m, isUser);
+  const head = wrap.querySelector(".thinking-head");
+  if (head) {
+    head.onclick = () => {
+      m.thinkingOpen = !m.thinkingOpen;
+      persistThreads();
+      renderChat();
+    };
+  }
+  return wrap;
+}
 
-  const inner = document.createElement("div");
-  const role = document.createElement("div");
-  role.className = "msg-role";
-  role.textContent = isUser ? "you" : m.engine ? `${m.engine} · ${m.model}` : "assistant";
+const esc = (s) =>
+  String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-  const body = document.createElement("div");
-  body.className = "msg-body";
-  if (isUser || m.stub) {
-    body.textContent = m.content;
-  } else {
-    body.innerHTML = marked.parse(m.content || "");
+/// One message's innards: role line, thinking block, body, error, stats.
+/// Shared by the static renderer and the streaming view.
+function msgHTML(m, isUser) {
+  const role = isUser
+    ? "you"
+    : m.engine && m.model
+      ? `${esc(m.engine)} · ${esc(m.model)}`
+      : "assistant";
+  const parts = [`<div class="msg-role">${role}</div>`];
+
+  if (!isUser && m.reasoning) {
+    const open = !!m.thinkingOpen;
+    parts.push(
+      `<div class="thinking">` +
+        `<div class="thinking-head">◦ thought · ${estTokens(m.reasoning)} tokens ${open ? "▾" : "▸"}</div>` +
+        (open ? `<div class="thinking-body">${esc(m.reasoning)}</div>` : "") +
+        `</div>`,
+    );
   }
 
-  inner.append(role, body);
-  wrap.append(inner);
-  return wrap;
+  if (isUser || m.stub) {
+    parts.push(`<div class="msg-body">${esc(m.content)}</div>`);
+  } else if (m.content) {
+    parts.push(`<div class="msg-body">${marked.parse(m.content)}</div>`);
+  }
+
+  if (m.error) parts.push(`<div class="msg-error">⚠ ${esc(m.error)}</div>`);
+  if (m.timings) {
+    const stats = statsLine(m.timings);
+    if (stats) parts.push(`<div class="stats">${esc(stats)}</div>`);
+  }
+  return parts.join("");
+}
+
+/// The engines report their own speeds — no client-side computation (§4.6).
+function statsLine(t) {
+  const bits = [];
+  if (t.predicted_per_second) bits.push(`${t.predicted_per_second.toFixed(1)} tok/s`);
+  if (t.prompt_per_second) bits.push(`prompt ${t.prompt_per_second.toFixed(0)} t/s`);
+  if (t.cache_n != null) bits.push(`cache ${t.cache_n}`);
+  if (t.draft_n != null && t.draft_n_accepted != null)
+    bits.push(`draft ${t.draft_n_accepted}/${t.draft_n}`);
+  return bits.join(" · ");
+}
+
+/// A rough token estimate for the thought summary (engments don't report
+/// reasoning-token counts; chars/4 is the classic approximation).
+function estTokens(s) {
+  const n = Math.ceil(s.length / 4);
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`;
 }
 
 function scrollBottom() {
   $messages.scrollTop = $messages.scrollHeight;
 }
 
-// ── send (scaffold until 3.3 wires the relay) ─────────────────────────────
+/// Scroll only if the reader is already near the bottom — don't yank
+/// someone reading history back to the newest token.
+function autoScroll() {
+  const near =
+    $messages.scrollHeight - $messages.scrollTop - $messages.clientHeight < 120;
+  if (near) $messages.scrollTop = $messages.scrollHeight;
+}
+
+// ── send / stream (3.3) ───────────────────────────────────────────────
+//
+// fetch → ReadableStream → SSE in the browser (the relay is a pure pipe).
+// Thinking streams live and expanded; the first content delta auto-collapses
+// it. Stop = AbortController: the browser hangs up, the relay's next write
+// hits EPIPE, the engine stops generating. No cancel plumbing anywhere.
 
 const $input = document.getElementById("input");
 const $send = document.getElementById("send");
 
-function send() {
+let streamCtl = null; // AbortController while a stream is live
+let streamMsg = null; // the live assistant message object
+let streamNode = null; // its DOM node
+let rafPending = false;
+
+async function send() {
+  if (streamCtl) return; // streaming — the button is stop now
   const text = $input.value.trim();
   if (!text) return;
   const t = ensureSession(); // typing from a cold browser just works
+  if (!t.engine || !t.model) {
+    flashPicker();
+    return;
+  }
 
   t.messages.push({ role: "user", content: text, ts: Date.now() });
   if (t.title === "New chat") {
     t.title = text.slice(0, 48) + (text.length > 48 ? "…" : "");
   }
-  // 3.3 replaces this with the real /api/chat stream.
-  t.messages.push({
+  const reply = {
     role: "assistant",
-    content: "(streaming lands in 3.3 — the relay is already live)",
+    content: "",
+    reasoning: "",
+    thinkingOpen: false,
+    thinkingTouched: false,
+    engine: t.engine,
+    model: t.model,
     ts: Date.now(),
-    stub: true,
-  });
+    timings: null,
+  };
+  t.messages.push(reply);
   persistThreads();
 
   $input.value = "";
   autosize();
   render();
   $input.focus();
+
+  streamMsg = reply;
+  streamNode = null;
+  const ctl = new AbortController();
+  streamCtl = ctl;
+  setSendStreaming(true);
+
+  const history = t.messages
+    .filter((m) => !m.stub && m !== reply)
+    .map((m) => ({ role: m.role, content: m.content }));
+  const body = JSON.stringify({
+    engine: t.engine,
+    model: t.model,
+    messages: history,
+    params: state.settings.params || {},
+  });
+
+  try {
+    let res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { ...authHeaders(), "Content-Type": "application/json" },
+      body,
+      signal: ctl.signal,
+    });
+    if (res.status === 401) {
+      const token = prompt(
+        "switchchat token\n(cat ~/.config/switchchat/token on the server)",
+      );
+      if (token !== null && token.trim()) {
+        state.settings.token = token.trim();
+        persistSettings();
+        res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { ...authHeaders(), "Content-Type": "application/json" },
+          body,
+          signal: ctl.signal,
+        });
+      }
+    }
+    if (!res.ok) {
+      const txt = await res.text();
+      let msg = txt;
+      try {
+        msg = JSON.parse(txt).error || txt;
+      } catch {
+        /* keep raw */
+      }
+      reply.error = msg;
+      return; // finally finalizes
+    }
+    await consumeSSE(res.body, reply);
+  } catch (e) {
+    if (e.name !== "AbortError") reply.error = String(e.message || e);
+  } finally {
+    finalizeStream();
+  }
+}
+
+async function consumeSSE(body, reply) {
+  const reader = body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf("\n\n")) !== -1) {
+      handleSSEEvent(buf.slice(0, idx), reply);
+      buf = buf.slice(idx + 2);
+    }
+  }
+  if (buf.trim()) handleSSEEvent(buf, reply);
+}
+
+/// Pure inspection — parse to look, never to rebuild (§6 discipline).
+function handleSSEEvent(event, reply) {
+  for (const raw of event.split("\n")) {
+    const line = raw.trim();
+    if (!line.startsWith("data:")) continue;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === "[DONE]") continue;
+    let chunk;
+    try {
+      chunk = JSON.parse(payload);
+    } catch {
+      continue;
+    }
+    const delta = (chunk.choices && chunk.choices[0] && chunk.choices[0].delta) || {};
+    if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
+      reply.reasoning += delta.reasoning_content;
+      // live + expanded while reasoning, until the answer starts
+      if (!reply.thinkingTouched && !reply.content) reply.thinkingOpen = true;
+    }
+    if (typeof delta.content === "string" && delta.content) {
+      if (!reply.content && reply.reasoning && !reply.thinkingTouched) {
+        reply.thinkingOpen = false; // auto-collapse on answer
+      }
+      reply.content += delta.content;
+    }
+    if (chunk.timings) reply.timings = chunk.timings;
+  }
+  scheduleStreamRender();
+}
+
+function scheduleStreamRender() {
+  if (rafPending) return;
+  rafPending = true;
+  requestAnimationFrame(() => {
+    rafPending = false;
+    renderStream();
+  });
+}
+
+/// Re-render only the streaming message — the thread stays put.
+function renderStream() {
+  if (!streamNode) streamNode = $messages.lastElementChild;
+  if (!streamNode || !streamMsg) return;
+  streamNode.innerHTML = msgHTML(streamMsg, false);
+  const head = streamNode.querySelector(".thinking-head");
+  if (head) {
+    head.onclick = () => {
+      streamMsg.thinkingOpen = !streamMsg.thinkingOpen;
+      streamMsg.thinkingTouched = true; // a manual choice wins over auto
+      renderStream();
+    };
+  }
+  autoScroll();
+}
+
+function finalizeStream() {
+  streamCtl = null;
+  streamNode = null;
+  streamMsg = null;
+  setSendStreaming(false);
+  persistThreads(); // the reply (or its partial) is in the thread now
+  render();
+}
+
+function setSendStreaming(on) {
+  $send.classList.toggle("streaming", on);
+  $send.textContent = on ? "◼" : "↑";
+  $send.title = on ? "Stop" : "Send";
+}
+
+function flashPicker() {
+  const btn = $picker.firstElementChild;
+  if (!btn) return;
+  btn.classList.add("flash");
+  setTimeout(() => btn.classList.remove("flash"), 1000);
 }
 
 function autosize() {
@@ -276,7 +502,10 @@ $input.addEventListener("keydown", (e) => {
     send();
   }
 });
-$send.onclick = send;
+$send.onclick = () => {
+  if (streamCtl) streamCtl.abort();
+  else send();
+};
 
 // ── chrome ────────────────────────────────────────────────────────────────
 
