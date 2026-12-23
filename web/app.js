@@ -198,11 +198,13 @@ function renderSidebar() {
     item.append(main, actions);
     item.onclick = () => selectSession(t.id);
     if (state.openTabs.includes(t.id)) {
+      // A direct child of .session — right of the item, same line (the
+      // marker inside .session-main would truncate with it).
       const badge = document.createElement("span");
       badge.className = "tab-dot";
       badge.title = "open tab";
       badge.textContent = "▸";
-      main.append(badge);
+      item.append(badge);
     }
     $list.append(item);
   }

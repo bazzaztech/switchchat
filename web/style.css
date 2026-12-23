@@ -43,7 +43,7 @@ html, body {
 /* ── sidebar ─────────────────────────────────────────────── */
 
 #sidebar {
-  width: 252px;
+  width: 300px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -78,10 +78,10 @@ html, body {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: 4px 10px;
+  border-radius: 6px;
   cursor: pointer;
-  margin-bottom: 2px;
+  margin-bottom: 0;
 }
 .session:hover { background: var(--bg3); }
 .session.active { background: var(--accent-soft); }
@@ -91,13 +91,18 @@ html, body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 14px;
+  font-size: 13.5px;
 }
-.session-date { font-size: 12px; color: var(--fg-dim); }
+.session-date { font-size: 11px; color: var(--fg-dim); }
 
-.session-actions { display: none; gap: 0; }
+.session-actions { display: none; gap: 0; flex-shrink: 0; }
 .session:hover .session-actions { display: flex; }
 .session-actions .icon-btn { padding: 2px 6px; font-size: 13px; }
+/* The open-tab marker sits right of the item, on the same line. */
+.session > .tab-dot {
+  flex-shrink: 0;
+  margin-left: 4px;
+}
 
 .sidebar-foot {
   padding: 10px 14px;
