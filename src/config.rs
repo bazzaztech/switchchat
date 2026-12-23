@@ -29,6 +29,59 @@ pub struct Service {
     pub systemd: Option<String>,
 }
 
+/// Per-engine tool plane (§4.10): `false` = no tools for this engine;
+/// `{list, execute, args_key}` = custom plane paths (absent ⇒ auto-detect
+/// the known llama.cpp / oMLX shapes).
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(untagged)]
+pub enum EngineTools {
+    Off(bool),
+    Plane {
+        #[serde(default)]
+        list: Option<String>,
+        #[serde(default)]
+        execute: Option<String>,
+        #[serde(default)]
+        args_key: Option<String>,
+    },
+}
+
+impl EngineTools {
+    pub fn is_off(&self) -> bool {
+        matches!(self, EngineTools::Off(false))
+    }
+}
+
+/// Global tools config (§4.10 tier 3 — the builtin executor).
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct ToolsConfig {
+    #[serde(default)]
+    pub builtin: Option<BuiltinTools>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct BuiltinTools {
+    #[serde(default)]
+    pub search: Option<SearchTools>,
+    #[serde(default)]
+    pub fetch: Option<FetchTools>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct SearchTools {
+    pub searxng_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct FetchTools {
+    #[serde(default = "default_fetch_max")]
+    pub max_length: usize,
+}
+
+fn default_fetch_max() -> usize {
+    20_000
+}
+
 /// One inference engine.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 pub struct Engine {
@@ -43,6 +96,8 @@ pub struct Engine {
     pub log: Option<String>,
     #[serde(default)]
     pub post_swap: Vec<String>,
+    #[serde(default)]
+    pub tools: Option<EngineTools>,
 }
 
 impl Engine {
@@ -69,6 +124,8 @@ pub struct Config {
     pub token_file: Option<String>,
     #[serde(default)]
     pub api_key_file: Option<String>,
+    #[serde(default)]
+    pub tools: Option<ToolsConfig>,
     pub engines: Vec<Engine>,
 }
 
@@ -285,6 +342,7 @@ mod tests {
             port: 8083,
             token_file: None,
             api_key_file: Some(kf.display().to_string()),
+            tools: None,
             engines: vec![],
         };
         assert_eq!(cfg.api_key().unwrap().as_deref(), Some("sk-first-line"));
@@ -301,6 +359,7 @@ mod tests {
             port: 8083,
             token_file: Some(tok_path.display().to_string()),
             api_key_file: None,
+            tools: None,
             engines: vec![],
         };
 

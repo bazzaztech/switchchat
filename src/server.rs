@@ -188,6 +188,17 @@ fn route(stream: &mut TcpStream, cfg: &Config, ctrl: &dyn Controller) {
         }
     }
 
+    // Tool plane (§4.10) — routed before the control matcher, which
+    // swallows every POST /api/engines/:name/:op.
+    if req.method == "GET" {
+        if let Some(rest) = path.strip_prefix("/api/engines/") {
+            if let Some(name) = rest.strip_suffix("/tools") {
+                tools_list(stream, cfg, name);
+                return;
+            }
+        }
+    }
+
     // POST /api/engines/:name/:op — the control seam's web face (4.2).
     if req.method == "POST" {
         if let Some(rest) = path.strip_prefix("/api/engines/") {
@@ -202,6 +213,10 @@ fn route(stream: &mut TcpStream, cfg: &Config, ctrl: &dyn Controller) {
                     return;
                 }
             };
+            if op == "tool-execute" {
+                tool_execute(stream, cfg, name, &body);
+                return;
+            }
             control_op(stream, cfg, ctrl, name, op, &body);
             return;
         }
@@ -225,6 +240,59 @@ fn route(stream: &mut TcpStream, cfg: &Config, ctrl: &dyn Controller) {
         }
         _ => json_err(stream, "404 Not Found", "not found"),
     }
+}
+
+/// `GET /api/engines/:name/tools` — resolved definitions + source (§4.10).
+fn tools_list(stream: &mut TcpStream, cfg: &Config, name: &str) {
+    let Some(engine) = cfg
+        .engines
+        .iter()
+        .find(|e| e.name.eq_ignore_ascii_case(name))
+    else {
+        json_err(stream, "404 Not Found", &format!("unknown engine: {name}"));
+        return;
+    };
+    let (defs, source) = crate::tools::list_tools(cfg, engine, &crate::tools::RealHttp);
+    json(
+        stream,
+        "200 OK",
+        &json!({ "engine": engine.name, "source": source, "tools": defs }).to_string(),
+    );
+}
+
+/// `POST /api/engines/:name/tool-execute` — `{tool, arguments}` →
+/// `{content, is_error, source}` (§4.10).
+fn tool_execute(stream: &mut TcpStream, cfg: &Config, name: &str, body: &[u8]) {
+    let Some(engine) = cfg
+        .engines
+        .iter()
+        .find(|e| e.name.eq_ignore_ascii_case(name))
+    else {
+        json_err(stream, "404 Not Found", &format!("unknown engine: {name}"));
+        return;
+    };
+    let params: Value = serde_json::from_slice(body).unwrap_or(json!({}));
+    let Some(tool) = params.get("tool").and_then(Value::as_str) else {
+        json_err(stream, "400 Bad Request", "needs a tool");
+        return;
+    };
+    let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
+    let searxng_url = cfg
+        .tools
+        .as_ref()
+        .and_then(|t| t.builtin.as_ref())
+        .and_then(|b| b.search.as_ref())
+        .map(|s| s.searxng_url.clone());
+    let builtin = crate::tools::RealBuiltin { searxng_url };
+    let (content, is_error, source) = crate::tools::execute_tool(
+        cfg,
+        engine,
+        tool,
+        &arguments,
+        &crate::tools::RealHttp,
+        &builtin,
+    );
+    json(stream, "200 OK", &json!({ "content": content, "is_error": is_error, "source": source, "engine": engine.name }).to_string());
 }
 
 /// `POST /api/engines/:name/:op` — resolve, validate, act, report. A failed
@@ -465,6 +533,7 @@ mod tests {
                 service: crate::config::Service::default(),
                 log: None,
                 post_swap: vec![],
+                tools: None,
             });
         }
         // Always a dead engine: port 9 (discard), nothing listening.
@@ -477,6 +546,7 @@ mod tests {
             service: crate::config::Service::default(),
             log: None,
             post_swap: vec![],
+            tools: None,
         });
         (
             Config {
@@ -484,6 +554,7 @@ mod tests {
                 port: 0,
                 token_file: Some(dir.join("token").to_string_lossy().into_owned()),
                 api_key_file: None,
+                tools: None,
                 engines,
             },
             TempDir(dir),
@@ -863,6 +934,7 @@ mod tests {
             port: 0,
             token_file: Some(dir.join("token").display().to_string()),
             api_key_file: None,
+            tools: None,
             engines: vec![
                 Engine {
                     name: "SPLASH".into(),
@@ -879,6 +951,7 @@ mod tests {
                     },
                     log: None,
                     post_swap: vec![],
+                    tools: None,
                 },
                 Engine {
                     name: "LLAMA.CPP".into(),
@@ -892,6 +965,7 @@ mod tests {
                     },
                     log: None,
                     post_swap: vec![],
+                    tools: None,
                 },
             ],
         };
@@ -1056,6 +1130,36 @@ mod tests {
         // the gate applies
         let (status, _) = post_json(server.port(), "/api/engines/LLAMA.CPP/start", "", None);
         assert_eq!(status, 401);
+    }
+
+    #[test]
+    fn tools_endpoints_resolve_and_execute() {
+        let mock = MockEngine::start(MockConfig {
+            tools: Some(serde_json::json!([{
+                "tool": "search",
+                "definition": { "type": "function", "function": { "name": "search" } }
+            }])),
+            ..Default::default()
+        });
+        let (cfg, _dir) = test_config(Some(&mock));
+        let server = start(cfg, TcpListener::bind("127.0.0.1:0").unwrap());
+
+        let (status, body) = get(server.port(), "/api/engines/MOCK/tools", Some(TOKEN));
+        assert_eq!(status, 200, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["source"], "engine");
+        assert_eq!(v["tools"][0]["function"]["name"], "search");
+
+        let (status, body) = post_json(
+            server.port(),
+            "/api/engines/MOCK/tool-execute",
+            r#"{"tool":"search","arguments":{"query":"weather"}}"#,
+            Some(TOKEN),
+        );
+        assert_eq!(status, 200, "{body}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["source"], "engine");
+        assert!(v["content"].as_str().unwrap().contains("search"));
     }
 
     #[test]

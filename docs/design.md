@@ -316,7 +316,9 @@ renders in a **collapsible block above the answer**:
   gets fat — a later concern.)
 - **Effort knob** — a settings-drawer control (`reasoning_effort`: none/low/…/max)
   sent per request; Splash honours it, others may ignore. Placement: global default,
-  overridable per thread.
+  overridable per thread. **As built (4.8):** the drawer has a "this thread only"
+  scope — checked writes system prompt / temperature / max_tokens / effort to the
+  thread's `settings` (null ⇒ global), and `dispatch` reads thread-first.
 
 ### 4.6 Stats strip
 
@@ -367,7 +369,11 @@ Sidebar: list / new / rename / delete. The active engine+model is stored per thr
 ### 4.9 Frontend
 
 - **Layout** (llama.cpp-webui-shaped): sidebar (sessions) · top bar (grouped
-  engine+model picker, settings gear) · chat column. Dark/light theme.
+  engine+model picker, settings gear) · chat column. Dark/light theme. Under
+  720px the sidebar becomes a `☰`-toggled overlay (§4.8).
+- **Keyboard** — Enter sends (Shift+Enter newline), Esc stops a stream, ⌘/Ctrl+K
+  new chat, `/` focuses the composer. Sessions filter by title; export all
+  threads (JSON) / the active thread (Markdown) and import JSON back (§4.8).
 - **Vanilla JS, no build step.** Streaming via `fetch` + `ReadableStream` +
   `TextDecoder`; parse SSE in the browser (the relay is a pure pipe — §6). Markdown
   via vendored `marked`; code blocks rendered incrementally with a
@@ -376,6 +382,11 @@ Sidebar: list / new / rename / delete. The active engine+model is stored per thr
   not its SvelteKit toolchain.
 
 ### 4.10 Tools — display + loop
+
+**As built (4.6/4.7):** `src/tools.rs` (resolver + builtin executor behind
+seams), `GET …/tools` + `POST …/tool-execute`, relay `tools`/`tool_choice`
+pass-through, and the `dispatch()` loop with tool chips. Live acceptance on
+real engines (SearXNG result riding back) is the remaining check.
 
 One mechanism, many tools: the model asks for a tool (`tool_calls`), the
 client executes it, the result rides back into history. switchchat is the
@@ -477,8 +488,8 @@ first implementation of that seam, not the ceiling.
 | `POST` | `/api/engines/:name/restart` | *(v2)* restart | token |
 | `POST` | `/api/engines/:name/load` | *(v2)* `{model}` — load a model | token |
 | `POST` | `/api/engines/:name/unload` | *(v2)* `{model}` — unload | token |
-| `GET` | `/api/engines/:name/tools` | *(v2)* the resolved tool definitions + `source` (§4.10 tiers) | token |
-| `POST` | `/api/engines/:name/tool-execute` | *(v2)* `{tool, arguments}` → `{content, is_error, source}` — §4.10 | token |
+| `GET` | `/api/engines/:name/tools` | the resolved tool definitions + `source` (§4.10 tiers) | token |
+| `POST` | `/api/engines/:name/tool-execute` | `{tool, arguments}` → `{content, is_error, source}` — §4.10 | token |
 
 v1 ships `/`, `/api/health`, `/api/engines`, `/api/chat`. The `:name/*` control
 endpoints arrive with v2 (the control module already exists for `ctl`/`tui`).

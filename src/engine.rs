@@ -362,6 +362,7 @@ mod tests {
             service: Service::default(),
             log: None,
             post_swap: vec![],
+            tools: None,
         };
         let status = crate::engine::probe(&engine, Some("test-key"));
         assert!(status.up);

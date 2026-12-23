@@ -111,6 +111,12 @@ fn chat_inner(cfg: &Config, out: &mut TcpStream, body: &[u8]) {
             up.insert(k.clone(), v.clone());
         }
     }
+    // Tools (§4.10): pass through untouched — the browser drives the loop.
+    for key in ["tools", "tool_choice"] {
+        if let Some(v) = req.get(key) {
+            up.insert(key.into(), v.clone());
+        }
+    }
     let up_body = Value::Object(up).to_string();
 
     // ── connect upstream ──────────────────────────────────────────────────

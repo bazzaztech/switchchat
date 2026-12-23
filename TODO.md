@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `4.6 · tools — the server plane`
+**▶ Next up:** `4.4 · packaging & release` (tools 4.6/4.7 and the web polish 4.8 done; 4.4's Makefile/dist/install.sh shipped, GitHub Actions on `v*` tags still open)
 
 ---
 
@@ -131,16 +131,24 @@
   - **deps:** 4.1
   - **✓ 2026-06-11** — `src/tui.rs`: poller thread (2s, same `Catalog::build` as the web) + 250ms event loop + one op at a time through `Control::live` (start/stop/restart, load/unload, swap on registry rows). Flat cursor space (engine rows + model rows), live dots, log notebook, keymap. **7 new tests** — rows/clamp, key→op mapping, busy-swallow, quit keys, vanished-engine shaping, and two `TestBackend` render assertions (no TTY needed). The test *caught a real gap*: `w` on an engine row was a silent no-op → now logs "pick a model row first". Live smoke via `script` pty: engines, states, cursor, polling, clean exit ✓. Python TUI: superseded; wherever it lives, tag it in the 4.4 cleanup. **52 tests.**
 
-- [ ] **4.6 · tools — the server plane** *(generic; design.md §4.10)*
+- [x] **4.6 · tools — the server plane** *(generic; design.md §4.10)*
   - **Do:** `src/tools.rs` — the three-tier resolver (engine plane → sibling plane → builtin) with normalization to OpenAI definitions at the boundary; the builtin executor (`web_search` via SearXNG JSON API, `web_fetch` length-capped) behind an executor seam (the v2 MCP host slots in here); `GET /api/engines/:name/tools` + `POST /api/engines/:name/tool-execute` (routed **before** the control matcher — it swallows every `POST /api/engines/:name/:op`); the relay passes `tools`/`tool_choice` through; per-engine `tools` config (paths / args-key / `false`) + the global `tools.builtin` block (§3); mock engine grows `/tools` + execute; tests for normalization, tier order, builtin search/fetch.
   - **Done when:** `GET /api/engines/LLAMA.CPP/tools` returns the engine's definitions; `GET …/SPLASH/tools` falls back (sibling up → sibling, else builtin); `tool-execute` on each tier returns `{content, is_error, source}`; a `tools`-carrying chat body reaches the engine intact; `cargo test` green.
   - **deps:** 2.3 (relay — one pass-through addition), 1.1 (config)
   - **The contract (probed, rev — re-probed against splash 1.9.1 / llama.cpp 1.2.0 / oMLX 0.8.6rc2 source):** llama `GET /tools` → `[{tool, definition, …}]`, execute `POST /tools {tool, params}` → `{plain_text_response}` — **`params`, not `arguments`** (webui bundle: `JSON.stringify({params:t,tool:e})`; `arguments` resolves the tool but drops the args). oMLX `GET /v1/mcp/tools` → `{tools:[{name, description, server, parameters}]}` (wrap into definitions), execute `POST /v1/mcp/execute {tool_name, arguments}`. **Splash speaks the protocol live** (tools in → `delta.tool_calls` + `finish_reason: tool_calls` out, verified) but hosts no plane → tiers 2–3. Evidence + the recon story: conversation.md.
+  - **✓** — `src/tools.rs`: three-tier resolver behind `Http`/`Builtin` seams; `GET …/tools` + `POST …/tool-execute` routed before the control matcher; relay passes `tools`/`tool_choice` through; per-engine `tools` + global `tools.builtin` in config; mock serves llama-shaped `/tools` + execute. 5 new tests (normalization, tier order, params key, builtin, endpoint round-trip). Live acceptance on real engines still open (sibling/builtin fallback on Splash is exercised by the mock, not a live plane).
 
-- [ ] **4.7 · tools — display + loop** *(the frontend half of §4.10)*
+- [x] **4.7 · tools — display + loop** *(the frontend half of §4.10)*
   - **Do:** the browser agentic loop in `dispatch()` (fetch + cache definitions per engine → attach `tools` to the send → `finish_reason: tool_calls` → execute each call via `/tool-execute` → append assistant(tool_calls) + `role:"tool"` messages → re-send; cap ~8, stop aborts the loop); `delta.tool_calls` accumulation (id+name first, argument fragments by index) in `handleSSEEvent`'s pure half; the tool chip (thinking block's sibling — `🔍 name · {first string arg}`, live during the loop); persistence (toolCalls + tool messages ride the thread; regenerate re-rolls cleanly); webcheck coverage.
   - **Done when:** a "search the web" prompt shows the chip, the searxng result rides back in the loop, and the final answer cites real data (no hallucinated weather) — on llama.cpp, oMLX, **and** Splash (its execute riding a sibling or the builtin); a reload mid-thread re-sends tool history intact.
   - **deps:** 4.6, 3.3 (the parser split), 3.4 (persistence)
+  - **✓** — `dispatch()` is a capped (8) loop: definitions cached per engine, `tools` attached, `delta.tool_calls` accumulated by index in `handleSSEEvent`, each call executed via `/tool-execute` and re-sent as `role:"tool"`; tool chip in `msgHTML`; `toolCalls` + tool messages persist in the thread. Live acceptance on real engines (SearXNG result riding back) still open — the loop is mock-proven, not engine-proven.
+
+- [x] **4.8 · web polish: per-thread settings, export/import, shortcuts, responsive, session search**
+  - **Do:** settings drawer "this thread only" scope (thread overrides global for system prompt / temperature / max_tokens / reasoning_effort); export all threads as JSON + active thread as Markdown, import JSON back; Esc stops a stream, ⌘/Ctrl+K new chat, `/` focuses the composer; sidebar collapses to an overlay under 720px; sidebar filter input.
+  - **Done when:** a thread's override survives reload and rides every send; export → import round-trips; shortcuts work; narrow viewport gets the overlay sidebar.
+  - **deps:** 3.5, 3.3
+  - **✓** — per-thread `settings` on the thread (null ⇒ global; `historyFor`/`paramsFor` read thread-first); export/import in the sidebar foot; keydown handler; `@media (max-width: 720px)` overlay sidebar; `renderSidebar` filter. webcheck green.
 
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; GitHub Actions on `v*` tags (later).

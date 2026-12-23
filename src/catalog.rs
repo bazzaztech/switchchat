@@ -72,6 +72,7 @@ mod tests {
             port: 8083,
             token_file: None,
             api_key_file: None,
+            tools: None,
             engines: vec![Engine {
                 name: "MOCK".into(),
                 short: "MOCK".into(),
@@ -81,6 +82,7 @@ mod tests {
                 service: Default::default(),
                 log: None,
                 post_swap: vec![],
+                tools: None,
             }],
         };
 

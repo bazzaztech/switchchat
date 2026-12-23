@@ -676,12 +676,14 @@ mod tests {
             },
             log: None,
             post_swap: vec!["/bin/echo synced".into()],
+            tools: None,
         };
         let cfg = Config {
             listen: "127.0.0.1".into(),
             port: 8083,
             token_file: None,
             api_key_file: None,
+            tools: None,
             engines: vec![engine.clone()],
         };
         (cfg, engine, TempDir(dir))

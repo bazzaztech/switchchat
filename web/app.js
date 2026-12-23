@@ -68,6 +68,7 @@ function newThread() {
     model: null,
     createdAt: Date.now(),
     messages: [],
+    settings: null, // per-thread overrides; null ⇒ global settings
   };
 }
 
@@ -138,9 +139,14 @@ function render() {
   renderPicker();
 }
 
+const sessionSearch = document.getElementById("session-search");
+sessionSearch?.addEventListener("input", () => renderSidebar());
+
 function renderSidebar() {
   $list.textContent = "";
+  const q = (sessionSearch?.value || "").trim().toLowerCase();
   for (const t of state.threads) {
+    if (q && !t.title.toLowerCase().includes(q)) continue;
     const item = document.createElement("div");
     item.className = "session" + (t.id === state.activeId ? " active" : "");
 
@@ -203,9 +209,12 @@ function renderChat() {
     $messages.append(hint);
     return;
   }
-  t.messages.forEach((m, i) =>
-    $messages.append(renderMessage(m, i === t.messages.length - 1, i)),
-  );
+  // role:"tool" results ride the history but render as the chip on the
+  // assistant message that called them (§4.10).
+  t.messages.forEach((m, i) => {
+    if (m.role === "tool") return;
+    $messages.append(renderMessage(m, i === t.messages.length - 1, i));
+  });
   scrollBottom();
 }
 
@@ -435,6 +444,13 @@ function msgHTML(m, isUser, opts) {
     );
   }
 
+  if (!isUser && m.toolCalls?.length) {
+    for (const c of m.toolCalls) {
+      let first = "";
+      try { first = Object.values(JSON.parse(c.arguments || "{}"))[0] ?? ""; } catch {}
+      parts.push(`<div class="tool-chip">🔍 ${esc(c.name)}${first ? " · " + esc(String(first).slice(0, 60)) : ""}</div>`);
+    }
+  }
   if (isUser || m.stub) {
     parts.push(`<div class="msg-body">${esc(m.content)}</div>`);
   } else if (m.content) {
@@ -543,84 +559,116 @@ function regenerate() {
 }
 
 /// The stream half: push the assistant slot, render, fetch, consume.
-/// Both send() and regenerate() land here.
-async function dispatch(t) {
-  const reply = {
-    role: "assistant",
-    content: "",
-    reasoning: "",
-    thinkingOpen: false,
-    thinkingTouched: false,
-    engine: t.engine,
-    model: t.model,
-    ts: Date.now(),
-    timings: null,
-  };
-  t.messages.push(reply);
-  persistThreads();
-  render();
-  $input.focus();
+/// Both send() and regenerate() land here. With tools (§4.10): fetch the
+/// engine's definitions, attach them, and when a round ends in tool_calls,
+/// execute each call via /tool-execute, append the results as role:"tool"
+/// messages, and re-send — capped at 8 rounds; Stop aborts the whole loop.
+const toolsCache = {};
+async function fetchTools(engine) {
+  if (toolsCache[engine]) return toolsCache[engine];
+  try {
+    const res = await fetch(`/api/engines/${encodeURIComponent(engine)}/tools`, { headers: authHeaders() });
+    if (!res.ok) return (toolsCache[engine] = []);
+    const v = await res.json();
+    return (toolsCache[engine] = v.tools || []);
+  } catch {
+    return (toolsCache[engine] = []);
+  }
+}
 
-  streamMsg = reply;
-  streamNode = null;
+function historyFor(t, reply, s) {
+  const history = t.messages
+    .filter((m) => !m.stub && m !== reply)
+    .map((m) => {
+      if (m.role === "tool") return { role: "tool", tool_call_id: m.tool_call_id, content: m.content };
+      const out = { role: m.role, content: m.content || "" };
+      if (m.toolCalls?.length) {
+        out.tool_calls = m.toolCalls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } }));
+      }
+      return out;
+    });
+  const sys = (t.settings?.system_prompt ?? s.system_prompt) || "";
+  if (sys.trim()) history.unshift({ role: "system", content: sys.trim() });
+  return history;
+}
+
+function paramsFor(t, s) {
+  const o = t.settings || {};
+  const params = {};
+  const temp = o.temperature ?? s.temperature;
+  const max = o.max_tokens ?? s.max_tokens;
+  const effort = o.reasoning_effort ?? s.reasoning_effort;
+  if (temp) params.temperature = Number(temp);
+  if (max) params.max_tokens = Number(max);
+  if (effort) params.reasoning_effort = effort;
+  return params;
+}
+
+async function dispatch(t) {
   const ctl = new AbortController();
   streamCtl = ctl;
   setSendStreaming(true);
-
   const s = state.settings;
-  const history = t.messages
-    .filter((m) => !m.stub && m !== reply)
-    .map((m) => ({ role: m.role, content: m.content }));
-  if (s.system_prompt && s.system_prompt.trim()) {
-    history.unshift({ role: "system", content: s.system_prompt.trim() });
-  }
-  const params = {};
-  if (s.temperature) params.temperature = Number(s.temperature);
-  if (s.max_tokens) params.max_tokens = Number(s.max_tokens);
-  if (s.reasoning_effort) params.reasoning_effort = s.reasoning_effort;
-  const body = JSON.stringify({
-    engine: t.engine,
-    model: t.model,
-    messages: history,
-    params,
-  });
-
+  const tools = await fetchTools(t.engine);
   try {
-    let res = await fetch("/api/chat", {
-      method: "POST",
-      headers: { ...authHeaders(), "Content-Type": "application/json" },
-      body,
-      signal: ctl.signal,
-    });
-    if (res.status === 401) {
-      const token = prompt(
-        "switchchat token\n(cat ~/.config/switchchat/token on the server)",
-      );
-      if (token !== null && token.trim()) {
-        state.settings.token = token.trim();
-        persistSettings();
-        res = await fetch("/api/chat", {
-          method: "POST",
-          headers: { ...authHeaders(), "Content-Type": "application/json" },
-          body,
-          signal: ctl.signal,
-        });
+    for (let round = 0; round < 8; round++) {
+      const reply = {
+        role: "assistant", content: "", reasoning: "",
+        thinkingOpen: false, thinkingTouched: false,
+        engine: t.engine, model: t.model, ts: Date.now(),
+        timings: null, toolCalls: [],
+      };
+      t.messages.push(reply);
+      persistThreads();
+      render();
+      streamMsg = reply;
+      streamNode = null;
+      const body = JSON.stringify({
+        engine: t.engine, model: t.model,
+        messages: historyFor(t, reply, s),
+        params: paramsFor(t, s),
+        ...(tools.length ? { tools } : {}),
+      });
+      let res = await fetch("/api/chat", {
+        method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body, signal: ctl.signal,
+      });
+      if (res.status === 401) {
+        const token = prompt("switchchat token\n(cat ~/.config/switchchat/token on the server)");
+        if (token !== null && token.trim()) {
+          state.settings.token = token.trim();
+          persistSettings();
+          res = await fetch("/api/chat", { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body, signal: ctl.signal });
+        }
+      }
+      if (!res.ok) {
+        const txt = await res.text();
+        let msg = txt;
+        try { msg = JSON.parse(txt).error || txt; } catch {}
+        reply.error = msg;
+        break;
+      }
+      await consumeSSE(res.body, reply);
+      if (!reply.toolCalls.length) break;
+      // Execute each call through the resolver, then loop back.
+      for (const call of reply.toolCalls) {
+        let args = {};
+        try { args = JSON.parse(call.arguments || "{}"); } catch {}
+        let result = { content: "tool failed", is_error: true };
+        try {
+          const r = await fetch(`/api/engines/${encodeURIComponent(t.engine)}/tool-execute`, {
+            method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" },
+            body: JSON.stringify({ tool: call.name, arguments: args }), signal: ctl.signal,
+          });
+          if (r.ok) result = await r.json();
+        } catch (e) { if (e.name === "AbortError") throw e; }
+        t.messages.push({ role: "tool", tool_call_id: call.id, name: call.name, content: result.content, ts: Date.now() });
+        persistThreads();
+        render();
       }
     }
-    if (!res.ok) {
-      const txt = await res.text();
-      let msg = txt;
-      try {
-        msg = JSON.parse(txt).error || txt;
-      } catch {
-        /* keep raw */
-      }
-      reply.error = msg;
-      return; // finally finalizes
-    }
-    await consumeSSE(res.body, reply);
   } catch (e) {
-    if (e.name !== "AbortError") reply.error = String(e.message || e);
+    if (e.name !== "AbortError" && streamMsg) streamMsg.error = String(e.message || e);
   } finally {
     finalizeStream();
   }
@@ -669,6 +717,18 @@ function handleSSEEvent(event, reply) {
       reply.content += delta.content;
     }
     if (chunk.timings) reply.timings = chunk.timings;
+    // §4.10: incremental tool_calls — id+name first, argument fragments
+    // by index, accumulated here (pure half, node-testable).
+    if (Array.isArray(delta.tool_calls)) {
+      for (const tc of delta.tool_calls) {
+        const idx = typeof tc.index === "number" ? tc.index : reply.toolCalls.length;
+        if (!reply.toolCalls[idx]) reply.toolCalls[idx] = { id: "", name: "", arguments: "" };
+        if (tc.id) reply.toolCalls[idx].id = tc.id;
+        if (tc.function?.name) reply.toolCalls[idx].name += tc.function.name;
+        if (tc.function?.arguments) reply.toolCalls[idx].arguments += tc.function.arguments;
+      }
+    }
+    if (chunk.choices?.[0]?.finish_reason === "tool_calls") reply.toolCallFinish = true;
   }
   scheduleStreamRender();
 }
@@ -1206,13 +1266,18 @@ const $setMaxtok = document.getElementById("set-maxtok");
 const $setEffort = document.getElementById("set-effort");
 const $setEngines = document.getElementById("set-engines");
 
+const $setScope = document.getElementById("set-scope");
+
 function openDrawer() {
   const s = state.settings;
+  const t = activeThread();
+  const o = t?.settings || {};
+  $setScope.checked = !!t?.settings;
   $setToken.value = s.token || "";
-  $setSystem.value = s.system_prompt || "";
-  $setTemp.value = s.temperature ?? "";
-  $setMaxtok.value = s.max_tokens ?? "";
-  $setEffort.value = s.reasoning_effort || "";
+  $setSystem.value = o.system_prompt ?? s.system_prompt ?? "";
+  $setTemp.value = o.temperature ?? s.temperature ?? "";
+  $setMaxtok.value = o.max_tokens ?? s.max_tokens ?? "";
+  $setEffort.value = o.reasoning_effort ?? s.reasoning_effort ?? "";
   renderSetEngines();
   $settings.hidden = false;
 }
@@ -1298,31 +1363,79 @@ $settings.onclick = (e) => {
   if (e.target === $settings) $settings.hidden = true;
 };
 
-// Esc closes the modal — modal convention.
+// Esc closes the modal; Esc while streaming stops the stream (abort → the
+// relay's broken pipe ends the upstream generation). ⌘/Ctrl+K new chat;
+// `/` focuses the composer when not already typing.
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$settings.hidden) $settings.hidden = true;
+  if (e.key === "Escape" && streamCtl) streamCtl.abort();
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    newSession();
+  }
+  if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) {
+    e.preventDefault();
+    $input.focus();
+  }
 });
 
 $setToken.onchange = () => {
   state.settings.token = $setToken.value.trim();
   persistSettings();
 };
-$setSystem.onchange = () => {
-  state.settings.system_prompt = $setSystem.value;
-  persistSettings();
+// Per-thread scope: when checked, the four params write to the active
+// thread's overrides (dispatch reads thread first, global second); else global.
+function saveParam(key, value) {
+  const t = activeThread();
+  if ($setScope.checked && t) {
+    t.settings = { ...(t.settings || {}), [key]: value };
+    persistThreads();
+  } else {
+    state.settings[key] = value;
+    persistSettings();
+  }
+}
+$setSystem.onchange = () => saveParam("system_prompt", $setSystem.value);
+$setTemp.onchange = () => saveParam("temperature", $setTemp.value);
+$setMaxtok.onchange = () => saveParam("max_tokens", $setMaxtok.value);
+$setEffort.onchange = () => saveParam("reasoning_effort", $setEffort.value);
+
+// ── export / import ──────────────────────────────────────────────────────
+function download(name, text, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+document.getElementById("export-json").onclick = () =>
+  download("switchchat-threads.json", JSON.stringify(state.threads, null, 2), "application/json");
+document.getElementById("export-md").onclick = () => {
+  const t = activeThread();
+  if (!t) return;
+  const md = t.messages.filter((m) => m.role !== "tool").map((m) =>
+    m.role === "user" ? `## you\n\n${m.content}` : `## ${m.engine || "assistant"}${m.model ? " · " + m.model : ""}\n\n${m.content}`).join("\n\n");
+  download(`${t.title.replace(/[^\w-]+/g, "-") || "chat"}.md`, `# ${t.title}\n\n${md}\n`, "text/markdown");
 };
-$setTemp.onchange = () => {
-  state.settings.temperature = $setTemp.value;
-  persistSettings();
-};
-$setMaxtok.onchange = () => {
-  state.settings.max_tokens = $setMaxtok.value;
-  persistSettings();
-};
-$setEffort.onchange = () => {
-  state.settings.reasoning_effort = $setEffort.value;
-  persistSettings();
-};
+document.getElementById("import-file").addEventListener("change", (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  file.text().then((text) => {
+    try {
+      const threads = JSON.parse(text);
+      if (Array.isArray(threads)) {
+        const seen = new Set(state.threads.map((t) => t.id));
+        state.threads.push(...threads.filter((t) => t.id && !seen.has(t.id)));
+        persistThreads();
+        render();
+      }
+    } catch {}
+  });
+  e.target.value = "";
+});
+
+document.getElementById("sidebar-toggle").onclick = () =>
+  document.getElementById("sidebar").classList.toggle("open");
 
 // ── boot ──────────────────────────────────────────────────────────────────
 

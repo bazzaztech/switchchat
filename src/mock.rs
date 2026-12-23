@@ -47,6 +47,9 @@ pub struct MockConfig {
     /// "loaded", "is_loading"}]}`). `None` → the mock 404s, like an engine
     /// without the endpoint.
     pub model_status: Option<Value>,
+    /// `GET /tools` payload (llama.cpp shape: `[{tool, definition, …}]`).
+    /// `None` → 404, like a plane-less engine (Splash).
+    pub tools: Option<Value>,
 }
 
 /// A running mock engine on an ephemeral port. Shuts down on drop.
@@ -170,6 +173,38 @@ fn handle_conn(mut stream: TcpStream, cfg: MockConfig) {
                 let _ = stream.flush();
             }
         },
+        ("GET", "/tools") => match &cfg.tools {
+            Some(body) => {
+                let text = body.to_string();
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    text.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(text.as_bytes());
+                let _ = stream.flush();
+            }
+            None => {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                let _ = stream.flush();
+            }
+        },
+        ("POST", "/tools") => {
+            // llama.cpp execute: {tool, params} → {plain_text_response}
+            let req: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
+            let tool = req.get("tool").and_then(Value::as_str).unwrap_or("?");
+            let params = req.get("params").cloned().unwrap_or(json!({}));
+            let text = json!({ "plain_text_response": format!("{tool}({params})") }).to_string();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                text.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(text.as_bytes());
+            let _ = stream.flush();
+        }
         ("POST", "/v1/chat/completions") => respond_chat(&mut stream, &cfg),
         _ => {
             let _ = stream.write_all(
@@ -310,6 +345,7 @@ mod tests {
             service: Default::default(),
             log: None,
             post_swap: vec![],
+            tools: None,
         };
         let status = probe(&engine, None);
         assert!(status.up);

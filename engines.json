@@ -3,6 +3,11 @@
   "port": 8083,
   "token_file": "~/.config/switchchat/token",
   "api_key_file": "~/.config/llama/api-keys",
+  "tools": {
+    "builtin": {
+      "fetch": { "max_length": 20000 }
+    }
+  },
   "engines": [
     {
       "name": "LLAMA.CPP",

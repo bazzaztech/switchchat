@@ -13,14 +13,21 @@
           <span class="logo">⇄ switchchat</span>
           <button id="new-session" class="icon-btn" title="New chat">＋</button>
         </div>
+        <input id="session-search" type="search" placeholder="filter sessions…" autocomplete="off" />
         <nav id="session-list"></nav>
         <div class="sidebar-foot">
+          <button id="export-json" class="icon-btn" title="Export all threads as JSON">⬇ json</button>
+          <button id="export-md" class="icon-btn" title="Export active thread as Markdown">⬇ md</button>
+          <label class="icon-btn" title="Import threads from JSON">⬆ import
+            <input id="import-file" type="file" accept="application/json" hidden />
+          </label>
           <button id="theme-toggle" class="icon-btn" title="Toggle theme">◐ theme</button>
         </div>
       </aside>
 
       <main id="main">
         <header id="topbar">
+          <button id="sidebar-toggle" class="icon-btn" title="Sessions">☰</button>
           <span id="topbar-title">switchchat</span>
           <div id="picker"></div>
           <button id="gear" class="icon-btn" title="Settings">⚙</button>
@@ -66,6 +73,9 @@
             <input id="set-maxtok" type="number" step="1" min="1" placeholder="engine default" />
           </label>
         </div>
+        <label class="drawer-field">
+          <input id="set-scope" type="checkbox" /> this thread only (overrides global; unset ⇒ global)
+        </label>
         <label class="drawer-field">
           reasoning effort
           <select id="set-effort">

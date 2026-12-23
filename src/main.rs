@@ -15,6 +15,7 @@ mod engine;
 mod mock;
 mod relay;
 mod server;
+mod tools;
 mod tui;
 
 use std::path::PathBuf;
