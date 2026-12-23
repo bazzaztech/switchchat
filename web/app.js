@@ -746,7 +746,13 @@ function scheduleStreamRender() {
 function renderStream() {
   if (!streamNode) streamNode = $messages.lastElementChild;
   if (!streamNode || !streamMsg) return;
+  // The innerHTML replace can snap scrollTop, and a scroll event mid-swap
+  // would poison autoScroll's pinned check — snapshot the scroll delta
+  // across the swap and restore it, then apply the pinned rule.
+  const top = $messages.scrollTop;
+  const height = $messages.scrollHeight;
   streamNode.innerHTML = msgHTML(streamMsg, false, { streaming: true });
+  $messages.scrollTop = top + ($messages.scrollHeight - height);
   // Code in flight is code incomplete — copy waits for the stream.
   streamNode.querySelectorAll(".code-copy").forEach((b) => {
     b.disabled = true;
@@ -760,7 +766,12 @@ function renderStream() {
       renderStream();
     };
   }
-  autoScroll();
+  // Scroll only when the reader stays pinned to the bottom. Scrolled up
+  // (or hovering the message — reading it) → leave the position alone.
+  const near =
+    $messages.scrollHeight - $messages.scrollTop - $messages.clientHeight < 120;
+  if (near && !streamNode.matches(":hover"))
+    $messages.scrollTop = $messages.scrollHeight;
 }
 
 function finalizeStream() {
