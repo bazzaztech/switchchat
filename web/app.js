@@ -15,6 +15,7 @@
 const THREADS_KEY = "switchchat.threads";
 const SETTINGS_KEY = "switchchat.settings";
 const ACTIVE_KEY = "switchchat.active";
+const TABS_KEY = "switchchat.tabs"; // open tab ids, in open order
 
 function loadJSON(key, fallback) {
   try {
@@ -41,6 +42,7 @@ const state = {
   threads: loadJSON(THREADS_KEY, []),
   settings: loadJSON(SETTINGS_KEY, { theme: "dark", token: "" }),
   activeId: localStorage.getItem(ACTIVE_KEY) || null,
+  openTabs: loadJSON(TABS_KEY, []),
 };
 
 function persistThreads() {
@@ -52,6 +54,7 @@ function persistSettings() {
 function persistActive() {
   if (state.activeId) localStorage.setItem(ACTIVE_KEY, state.activeId);
   else localStorage.removeItem(ACTIVE_KEY);
+  localStorage.setItem(TABS_KEY, JSON.stringify(state.openTabs));
 }
 
 // ── sessions ──────────────────────────────────────────────────────────────
@@ -97,6 +100,7 @@ function newSession() {
   }
   state.threads.unshift(t);
   state.activeId = t.id;
+  if (!state.openTabs.includes(t.id)) state.openTabs.push(t.id);
   persistThreads();
   persistActive();
   render();
@@ -105,6 +109,7 @@ function newSession() {
 
 function selectSession(id) {
   state.activeId = id;
+  if (!state.openTabs.includes(id)) state.openTabs.push(id);
   persistActive();
   render();
 }
@@ -125,8 +130,13 @@ function deleteSession(id) {
   if (!t) return;
   if (!confirm(`Delete "${t.title}"?`)) return;
   state.threads = state.threads.filter((x) => x.id !== id);
+  state.openTabs = state.openTabs.filter((x) => x !== id);
+  if (streamRegistry.has(id)) {
+    if (streamThread && streamThread.id === id) streamCtl?.abort();
+    streamRegistry.delete(id);
+  }
   if (state.activeId === id) {
-    state.activeId = state.threads[0]?.id || null;
+    state.activeId = state.openTabs[0] || state.threads[0]?.id || null;
     persistActive();
   }
   persistThreads();
@@ -143,6 +153,7 @@ function render() {
   document.documentElement.dataset.theme = state.settings.theme;
   renderSidebar();
   renderChat();
+  renderTabs();
   renderPicker();
 }
 
@@ -186,11 +197,11 @@ function renderSidebar() {
 
     item.append(main, actions);
     item.onclick = () => selectSession(t.id);
-    if (streamRegistry.has(t.id)) {
+    if (state.openTabs.includes(t.id)) {
       const badge = document.createElement("span");
-      badge.className = "stream-badge";
-      badge.title = "streaming";
-      badge.textContent = "●";
+      badge.className = "tab-dot";
+      badge.title = "open tab";
+      badge.textContent = "▸";
       main.append(badge);
     }
     $list.append(item);
@@ -205,34 +216,78 @@ function iconButton(label, title) {
   return b;
 }
 
-/// The tab strip above the messages: one tab per thread with a live stream
-/// (≥2 when more than one is open). Clicking a tab hops to that thread
-/// without killing its stream — the reply object keeps accumulating while
-/// the badge/tab stays lit.
+// ── tabs ─────────────────────────────────────────────────────────────────
+//
+// Open tabs live in the top bar, below the picker row: one tab per open
+// thread (state.openTabs), with + to open and ✕ to close. The sidebar stays
+// the full chat list. Closing a tab keeps its thread (it's still in the
+// sidebar) but kills its stream; the active tab is state.activeId.
+
+function closeTab(id) {
+  state.openTabs = state.openTabs.filter((x) => x !== id);
+  persistActive();
+  if (streamRegistry.has(id)) {
+    // Closing the tab stops its stream — the reply keeps what it has.
+    const t = state.threads.find((x) => x.id === id);
+    if (t && streamThread === t) streamCtl?.abort();
+    streamRegistry.delete(id);
+  }
+  if (state.activeId === id) {
+    // Active tab closed: fall back to the most recently opened tab, else none.
+    state.activeId = state.openTabs[state.openTabs.length - 1] || null;
+    persistActive();
+  }
+  render();
+}
+
 function renderTabs() {
-  let bar = document.getElementById("stream-tabs");
+  let bar = document.getElementById("tab-strip");
   if (!bar) {
     bar = document.createElement("div");
-    bar.id = "stream-tabs";
+    bar.id = "tab-strip";
     document.getElementById("topbar").after(bar);
   }
-  const entries = [...streamRegistry.entries()];
-  if (entries.length < 2) {
-    bar.hidden = true;
-    bar.textContent = "";
-    return;
-  }
-  bar.hidden = false;
   bar.textContent = "";
-  for (const [id, info] of entries) {
+  // One tab per open thread (in open order); ensure the active thread is open.
+  const open = state.openTabs.filter((id) => state.threads.some((t) => t.id === id));
+  if (state.activeId && !open.includes(state.activeId)) open.unshift(state.activeId);
+  state.openTabs = open;
+  for (const id of open) {
     const t = state.threads.find((x) => x.id === id);
     const tab = document.createElement("button");
-    tab.className = "stream-tab" + (id === state.activeId ? " active" : "");
-    tab.title = `${info.engine} · ${info.model}`;
-    tab.textContent = (t?.title || "chat").slice(0, 28);
-    tab.onclick = () => selectSession(id);
+    tab.className = "tab" + (id === state.activeId ? " active" : "");
+    tab.title = t ? `${t.title}${t.engine ? " · " + t.engine : ""}` : "chat";
+    const label = document.createElement("span");
+    label.className = "tab-label";
+    label.textContent = (t?.title || "chat").slice(0, 24);
+    tab.append(label);
+    if (streamRegistry.has(id)) {
+      const dot = document.createElement("span");
+      dot.className = "tab-dot";
+      dot.textContent = "●";
+      tab.append(dot);
+    }
+    tab.onclick = (e) => {
+      e.stopPropagation();
+      selectSession(id);
+    };
+    const close = document.createElement("span");
+    close.className = "tab-close";
+    close.title = "Close tab";
+    close.textContent = "✕";
+    close.onclick = (e) => {
+      e.stopPropagation();
+      closeTab(id);
+    };
+    tab.append(close);
     bar.append(tab);
   }
+  const plus = document.createElement("button");
+  plus.className = "tab tab-plus";
+  plus.title = "New tab";
+  plus.textContent = "＋";
+  plus.onclick = () => newSession();
+  bar.append(plus);
 }
 
 function renderChat() {
@@ -701,7 +756,6 @@ async function dispatch(t) {
       streamBodyNode = null;
       streamStreaming = true;
       streamRegistry.set(t.id, { reply, engine: t.engine, model: t.model });
-      renderTabs();
       const body = JSON.stringify({
         engine: t.engine, model: t.model,
         messages: historyFor(t, reply, s),
@@ -941,7 +995,7 @@ function finalizeStream() {
   if (streamThread) streamRegistry.delete(streamThread.id);
   streamThread = null;
   setSendStreaming(false);
-  renderTabs();
+  render();
   persistThreads(); // the reply (or its partial) is in the thread now
   render();
   updateSendButton();

@@ -782,33 +782,48 @@ html, body {
   #messages { padding: 16px 10px 8px; }
 }
 
-/* ── stream tabs + sidebar badge ────────────────────────── */
+/* ── tabs (top bar, below the picker row) ───────────────── */
 
-#stream-tabs {
+#tab-strip {
   display: flex;
-  gap: 6px;
-  padding: 8px 18px 0;
+  gap: 4px;
+  align-items: center;
+  padding: 6px 18px;
+  border-bottom: 1px solid var(--border);
   overflow-x: auto;
   flex-shrink: 0;
 }
-#stream-tabs[hidden] { display: none; }
-.stream-tab {
+#tab-strip[hidden] { display: none; }
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg2);
   color: var(--fg-dim);
   font: inherit;
-  font-size: 12px;
-  padding: 3px 10px;
+  font-size: 12.5px;
+  padding: 4px 8px;
   cursor: pointer;
   white-space: nowrap;
+  max-width: 180px;
 }
-.stream-tab.active { color: var(--fg); border-color: var(--accent); }
-.stream-badge {
-  display: inline-block;
-  margin-left: 6px;
-  color: var(--accent);
-  font-size: 9px;
-  animation: pulse 1.2s ease-in-out infinite;
+.tab.active { color: var(--fg); border-color: var(--accent); background: var(--bg3); }
+.tab-label { overflow: hidden; text-overflow: ellipsis; }
+.tab-dot { color: var(--accent); font-size: 8px; }
+.tab-close {
+  color: var(--fg-dim);
+  font-size: 11px;
+  padding: 0 2px;
+  border-radius: 3px;
 }
-@keyframes pulse { 50% { opacity: 0.35; } }
+.tab-close:hover { color: var(--fg); background: var(--bg); }
+.tab-plus {
+  border: none;
+  background: none;
+  color: var(--fg-dim);
+  font-size: 14px;
+  padding: 2px 8px;
+}
+.tab-plus:hover { color: var(--fg); }
