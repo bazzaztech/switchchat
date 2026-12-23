@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `4.6 · tools — display + loop`
+**▶ Next up:** `4.6 · tools — the server plane`
 
 ---
 
@@ -131,11 +131,16 @@
   - **deps:** 4.1
   - **✓ 2026-06-11** — `src/tui.rs`: poller thread (2s, same `Catalog::build` as the web) + 250ms event loop + one op at a time through `Control::live` (start/stop/restart, load/unload, swap on registry rows). Flat cursor space (engine rows + model rows), live dots, log notebook, keymap. **7 new tests** — rows/clamp, key→op mapping, busy-swallow, quit keys, vanished-engine shaping, and two `TestBackend` render assertions (no TTY needed). The test *caught a real gap*: `w` on an engine row was a silent no-op → now logs "pick a model row first". Live smoke via `script` pty: engines, states, cursor, polling, clean exit ✓. Python TUI: superseded; wherever it lives, tag it in the 4.4 cleanup. **52 tests.**
 
-- [ ] **4.6 · tools — display + loop**
-  - **Do:** the engine tool plane in the chat: `GET/POST /api/engines/:name/tools` + `/tool-execute` pass-throughs (llama.cpp `/tools` ↔ oMLX `/v1/mcp/*` mapping), the browser agentic loop in `dispatch()` (send with tools → tool_calls → execute → append → re-send), and the tool chip (the thinking block's sibling; `delta.tool_calls` accumulation in `handleSSEEvent`'s pure half, node-tested).
-  - **Done when:** a "search the web" prompt on llama.cpp shows the tool chip, the searxng result rides back in the loop, and the final answer cites real data (no hallucinated weather); oMLX's MCP tools loop the same way.
-  - **deps:** 2.3 (relay — unchanged, pure pipe), 3.3 (the parser split)
-  - **The contract (probed, not guessed):** `GET /tools` → `{tool, definition}` (OpenAI function); the request carries `tools`; the stream: incremental `delta.tool_calls` (id+name first, argument fragments after) + `finish_reason: "tool_calls"`, content empty; `POST /tools {tool, arguments}` → `{plain_text_response}`. oMLX: `/v1/mcp/tools` + `/v1/mcp/execute {tool_name, arguments}`. Both engines host the MCP servers (llama `--mcp-servers-config`, oMLX `--mcp-config`); switchchat is the loop driver and the display, never the agent runtime. Evidence + the recon story: conversation.md. Attachments → v2 (the pipe is already shape-compatible).
+- [ ] **4.6 · tools — the server plane** *(generic; design.md §4.10)*
+  - **Do:** `src/tools.rs` — the three-tier resolver (engine plane → sibling plane → builtin) with normalization to OpenAI definitions at the boundary; the builtin executor (`web_search` via SearXNG JSON API, `web_fetch` length-capped) behind an executor seam (the v2 MCP host slots in here); `GET /api/engines/:name/tools` + `POST /api/engines/:name/tool-execute` (routed **before** the control matcher — it swallows every `POST /api/engines/:name/:op`); the relay passes `tools`/`tool_choice` through; per-engine `tools` config (paths / args-key / `false`) + the global `tools.builtin` block (§3); mock engine grows `/tools` + execute; tests for normalization, tier order, builtin search/fetch.
+  - **Done when:** `GET /api/engines/LLAMA.CPP/tools` returns the engine's definitions; `GET …/SPLASH/tools` falls back (sibling up → sibling, else builtin); `tool-execute` on each tier returns `{content, is_error, source}`; a `tools`-carrying chat body reaches the engine intact; `cargo test` green.
+  - **deps:** 2.3 (relay — one pass-through addition), 1.1 (config)
+  - **The contract (probed, rev — re-probed against splash 1.9.1 / llama.cpp 1.2.0 / oMLX 0.8.6rc2 source):** llama `GET /tools` → `[{tool, definition, …}]`, execute `POST /tools {tool, params}` → `{plain_text_response}` — **`params`, not `arguments`** (webui bundle: `JSON.stringify({params:t,tool:e})`; `arguments` resolves the tool but drops the args). oMLX `GET /v1/mcp/tools` → `{tools:[{name, description, server, parameters}]}` (wrap into definitions), execute `POST /v1/mcp/execute {tool_name, arguments}`. **Splash speaks the protocol live** (tools in → `delta.tool_calls` + `finish_reason: tool_calls` out, verified) but hosts no plane → tiers 2–3. Evidence + the recon story: conversation.md.
+
+- [ ] **4.7 · tools — display + loop** *(the frontend half of §4.10)*
+  - **Do:** the browser agentic loop in `dispatch()` (fetch + cache definitions per engine → attach `tools` to the send → `finish_reason: tool_calls` → execute each call via `/tool-execute` → append assistant(tool_calls) + `role:"tool"` messages → re-send; cap ~8, stop aborts the loop); `delta.tool_calls` accumulation (id+name first, argument fragments by index) in `handleSSEEvent`'s pure half; the tool chip (thinking block's sibling — `🔍 name · {first string arg}`, live during the loop); persistence (toolCalls + tool messages ride the thread; regenerate re-rolls cleanly); webcheck coverage.
+  - **Done when:** a "search the web" prompt shows the chip, the searxng result rides back in the loop, and the final answer cites real data (no hallucinated weather) — on llama.cpp, oMLX, **and** Splash (its execute riding a sibling or the builtin); a reload mid-thread re-sends tool history intact.
+  - **deps:** 4.6, 3.3 (the parser split), 3.4 (persistence)
 
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; GitHub Actions on `v*` tags (later).

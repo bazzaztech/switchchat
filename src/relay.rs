@@ -88,7 +88,7 @@ fn chat_inner(cfg: &Config, out: &mut TcpStream, body: &[u8]) {
         fail(
             out,
             "404 Not Found",
-            &format!(r#"{{"error":"unknown engine: {engine_name}"}}"#),
+            &json!({ "error": format!("unknown engine: {engine_name}") }).to_string(),
         );
         return;
     };
@@ -126,10 +126,8 @@ fn chat_inner(cfg: &Config, out: &mut TcpStream, body: &[u8]) {
             fail(
                 out,
                 "502 Bad Gateway",
-                &format!(
-                    r#"{{"error":"engine unreachable: {e}","engine":{}}}"#,
-                    engine.name
-                ),
+                &json!({ "error": format!("engine unreachable: {e}"), "engine": engine.name })
+                    .to_string(),
             );
             return;
         }

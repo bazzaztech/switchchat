@@ -155,6 +155,14 @@ The source of truth for engines. Both the TUI and the web read it. Location:
   "token_file": "~/.config/switchchat/token", // shared LAN token (§7); or inline "token"
   "api_key_file": "~/.config/llama/api-keys", // engine API key (first line, server-side)
 
+  // ── tools (global; §4.10) ───────────────────────────────────────────
+  "tools": {
+    "builtin": {                            // the tier-3 executor — works with any engine
+      "search": { "searxng_url": "http://192.168.1.252:8080" }, // enables web_search; absent ⇒ disabled
+      "fetch":  { "max_length": 20000 }      // web_fetch; enabled by default, length-capped
+    }
+  },
+
   "engines": [
     {
       "name": "LLAMA.CPP",
@@ -163,7 +171,10 @@ The source of truth for engines. Both the TUI and the web read it. Location:
       "port": 8080,
       "models": "api",                        // discover via GET /v1/models; state from status.value
       "service": { "launchd": "com.local.llama-server" },
-      "log": "~/ai/logs/server.log"
+      "log": "~/ai/logs/server.log",
+      // optional tool-plane override (§4.10) — absent ⇒ auto-detect the known shapes
+      // "tools": { "list": "/tools", "execute": "/tools" }        // custom paths
+      // "tools": false                                         // engine rejects the tools field / no tools wanted
     },
     {
       "name": "OMLX",
@@ -202,6 +213,8 @@ The source of truth for engines. Both the TUI and the web read it. Location:
 | `service` | Controller seam labels — `launchd` and/or `systemd`; absent ⇒ no controls |
 | `post_swap` | commands run after a successful model swap (pi-sync) |
 | `log` | engine log path (shown in errors / `status`) |
+| `tools` *(global)* | the builtin executor's config — `search.searxng_url` enables `web_search`, `fetch.max_length` caps `web_fetch` (§4.10 tier 3) |
+| `tools` *(per engine)* | `false` = no tools for this engine; or `{list, execute}` path overrides for a non-default plane shape (§4.10 — shapes are data) |
 
 ### Relationship to existing config
 
@@ -364,33 +377,83 @@ Sidebar: list / new / rename / delete. The active engine+model is stored per thr
 
 ### 4.10 Tools — display + loop
 
-Engines host the tools: llama-server (`--mcp-servers-config`) and oMLX
-(`--mcp-config`) each spawn MCP stdio servers (SearXNG search, fetch) and
-expose them. Both are **client-executes** loops — the engine returns
-`tool_calls`, the client runs them and re-sends. switchchat is the loop
-driver and the display, never the agent runtime.
+One mechanism, many tools: the model asks for a tool (`tool_calls`), the
+client executes it, the result rides back into history. switchchat is the
+loop driver and the display, never the agent runtime. The design goal is
+**generic** — any engine, any tool set — not just the reference
+searxng+fetch stack.
 
-The contract was probed, not guessed (conversation.md):
+**Two orthogonal capabilities** (probed, not guessed — conversation.md):
 
-| step | llama.cpp | oMLX |
-|---|---|---|
-| list tools | `GET /tools` → `{tool, definition}` (OpenAI function) | `GET /v1/mcp/tools` |
-| request carries | `tools: [definitions]` | same |
-| stream | incremental `delta.tool_calls` (id+name first, argument fragments after), `finish_reason: "tool_calls"`, content empty | same shape |
-| execute | `POST /tools {tool, arguments}` → `{plain_text_response}` | `POST /v1/mcp/execute {tool_name, arguments}` |
-| loop | append assistant(tool_calls) + `{role:"tool", tool_call_id, content}`, re-send | same |
+- **Protocol** — the engine accepts `tools: [definitions]` on the chat
+  request and streams `delta.tool_calls` + `finish_reason: "tool_calls"`.
+  This is the OpenAI-compatible norm; verified live on llama.cpp 1.2.0,
+  oMLX 0.8.6 (source), and splash 1.9.1.
+- **Plane** — the engine additionally *hosts* tools: a list endpoint
+  (definitions) and an execute endpoint. Only some engines have one
+  (llama.cpp `--mcp-servers-config` and oMLX `--mcp-config` spawn MCP
+  stdio servers). Most engines are protocol-only: they render tools into
+  the prompt, the model calls them, and **someone else executes**.
 
-- **Two pass-through endpoints** (§5.1): the engine key lives server-side, so
-  the browser reaches the tool plane through switchchat — same family as the
-  control endpoints. The per-engine path mapping lives in the resolver (the
-  router→oMLX fallback pattern already in `control.rs`).
+Known shapes — the built-in defaults, config-overridable:
+
+| step | llama.cpp | oMLX | protocol-only (e.g. Splash) |
+|---|---|---|---|
+| list tools | `GET /tools` → `[{tool, definition, …}]` (definition = OpenAI function) | `GET /v1/mcp/tools` → `{tools:[{name, description, server, parameters}], count}` — **not** OpenAI-shaped; wrap into a `definition` | **none** |
+| request carries | `tools: [definitions]` | same | same — **verified live** |
+| stream | incremental `delta.tool_calls` (id+name first, argument fragments after), `finish_reason: "tool_calls"`, content empty | same shape | **same shape — verified live** |
+| execute | `POST /tools {tool, params}` → `{plain_text_response}` — the key is **`params`**, not `arguments` (with `arguments` the tool resolves but args arrive empty; found in the webui bundle: `JSON.stringify({params:t,tool:e})`) | `POST /v1/mcp/execute {tool_name, arguments}` → `{content, is_error, error_message}` | **none** |
+| loop | append assistant(tool_calls) + `{role:"tool", tool_call_id, content}`, re-send | same | same |
+
+**Resolution — three tiers, in order.** Definitions and execution resolve
+identically; the first tier that answers wins:
+
+1. **The engine's own plane** — list + execute on the engine itself.
+2. **A sibling's plane** — any other configured engine that is up and has a
+   plane (config order — the control.rs fallback pattern). Engines sharing
+   MCP configs return identical results regardless of which runs them.
+3. **switchchat builtin** — `web_search` (SearXNG HTTP JSON API, URL from
+   config) and `web_fetch` (GET → readable text, length-capped). Synthesized
+   definitions, zero extra infrastructure. **This tier is what makes tools
+   work on any engine** — including plane-less ones and installs with no
+   sibling to borrow from. An engine whose template can't render tools
+   simply never emits `tool_calls`, and the loop ends on the first normal
+   finish; a per-engine `tools: false` covers engines that reject the field.
+
+**Normalization at the boundary.** The browser only ever sees OpenAI function
+definitions and one execute envelope (`{tool, arguments}` →
+`{content, is_error}`). Below the resolver the shapes differ — llama's
+`params` key + `plain_text_response`, oMLX's `{name, parameters}` list +
+`{content, is_error}`, builtin's native results — and the resolver
+translates. Responses carry `source: "engine" | "sibling" | "builtin"` so
+the chip (and debugging) can say where a tool ran.
+
+**Shapes are data, not code.** The table above ships as defaults; a
+per-engine `tools` block (§3) overrides the list/execute paths and argument
+key, or turns tools off. A new engine shape is a config edit, not a release.
+
+**v2 — the MCP host.** The builtin tier sits behind an executor seam; a
+switchchat-side MCP stdio host (spawning arbitrary servers from config, the
+way llama/oMLX do) slots in as one more executor — then *any* MCP server is
+available to *any* engine, engine-plane or not. Builtin search/fetch is the
+first implementation of that seam, not the ceiling.
+
+- **Two endpoints** (§5.1): the engine key lives server-side, so the browser
+  reaches the tool plane through switchchat — same family as the control
+  endpoints. `GET …/tools` returns the resolved definitions + `source`;
+  `POST …/tool-execute` runs one call through the same resolution.
 - **The browser loop** in `dispatch()`: send with tools → `finish_reason:
-  tool_calls` → chip → execute → append → re-send → until a normal finish.
+  tool_calls` → chip → execute → append → re-send → until a normal finish
+  (iteration cap ~8; stop aborts the whole loop).
 - **The chip** is the thinking block's sibling: collapsible, live during the
-  loop — `🔍 web_search · {query}`. The `delta.tool_calls` accumulation lives
+  loop — `🔍 web_search · {query}` (label = tool name + the first string
+  argument, generic across tools). The `delta.tool_calls` accumulation lives
   in `handleSSEEvent`'s pure half (§4.5's testability rule) — the incremental
   shape is known, so it is node-testable without a DOM.
-- **Splash** has no tool plane — display only, if it ever emits tool deltas.
+- **Persistence**: assistant messages carry `toolCalls`; results are
+  `role:"tool"` messages keyed by `tool_call_id`; both ride the thread and
+  re-send on the next turn. Regenerate drops everything after the last user
+  message, so a half-finished loop re-rolls cleanly.
 - **Attachments** (images, files) are v2: the pipe is already shape-compatible
   (`content` as parts passes through untouched); it is a frontend + dispatch
   story when wanted.
@@ -414,8 +477,8 @@ The contract was probed, not guessed (conversation.md):
 | `POST` | `/api/engines/:name/restart` | *(v2)* restart | token |
 | `POST` | `/api/engines/:name/load` | *(v2)* `{model}` — load a model | token |
 | `POST` | `/api/engines/:name/unload` | *(v2)* `{model}` — unload | token |
-| `GET` | `/api/engines/:name/tools` | *(v2)* the engine's tool list (definitions) — §4.10 | token |
-| `POST` | `/api/engines/:name/tool-execute` | *(v2)* `{tool, arguments}` → `{content}` — §4.10 | token |
+| `GET` | `/api/engines/:name/tools` | *(v2)* the resolved tool definitions + `source` (§4.10 tiers) | token |
+| `POST` | `/api/engines/:name/tool-execute` | *(v2)* `{tool, arguments}` → `{content, is_error, source}` — §4.10 | token |
 
 v1 ships `/`, `/api/health`, `/api/engines`, `/api/chat`. The `:name/*` control
 endpoints arrive with v2 (the control module already exists for `ctl`/`tui`).

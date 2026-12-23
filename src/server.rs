@@ -12,7 +12,7 @@
 //!   POST /api/engines/:name/:op   control (gated, control.rs)
 //!     ops: start · stop · restart · swap {key} · load {model} · unload {model}
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -106,12 +106,55 @@ fn json(stream: &mut TcpStream, status: &str, body: &str) {
     respond(stream, status, "application/json", body.as_bytes());
 }
 
+/// A JSON error body, escaped properly (never hand-format JSON).
+fn json_err(stream: &mut TcpStream, status: &str, msg: &str) {
+    json(stream, status, &json!({ "error": msg }).to_string());
+}
+
+/// Max request body (chat history / control params). Bounds the
+/// `vec![0u8; len]` allocation a client can force via Content-Length.
+const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+/// Read a request body capped at `MAX_BODY_BYTES`. Err carries the
+/// HTTP status line to answer with.
+fn read_body<R: BufRead>(reader: &mut R, req: &Request) -> Result<Vec<u8>, &'static str> {
+    let len: usize = req
+        .header("content-length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    if len > MAX_BODY_BYTES {
+        return Err("413 Payload Too Large");
+    }
+    let mut body = vec![0u8; len];
+    if len > 0 && reader.read_exact(&mut body).is_err() {
+        return Err("400 Bad Request");
+    }
+    Ok(body)
+}
+
+/// The path part of a request target, sans query string / fragment.
+fn path_of(target: &str) -> &str {
+    target.split(['?', '#']).next().unwrap_or("/")
+}
+
 // ── routes ────────────────────────────────────────────────────────────────
 
 fn authorized(req: &Request, token: &str) -> bool {
-    req.header("authorization")
+    let Some(t) = req
+        .header("authorization")
         .and_then(|v| v.strip_prefix("Bearer "))
-        .is_some_and(|t| t == token)
+    else {
+        return false;
+    };
+    // Constant-time compare: a plain `==` leaks the token byte-by-byte
+    // via timing on a shared-LAN gate.
+    if t.len() != token.len() {
+        return false;
+    }
+    t.bytes()
+        .zip(token.bytes())
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
 }
 
 /// Route one request to completion. Returns after the response is flushed.
@@ -125,66 +168,62 @@ fn route(stream: &mut TcpStream, cfg: &Config, ctrl: &dyn Controller) {
         }
     };
 
+    let path = path_of(&req.target);
+
     // The UI itself is public: it's inert bytes. Everything under /api is
-    // gated on the shared token.
+    // gated on the shared token. No token configured (file missing) → the
+    // gate is open; that's the dev-mode escape hatch.
     if req.method == "GET" {
-        if let Some((ctype, bytes)) = asset(&req.target) {
+        if let Some((ctype, bytes)) = asset(path) {
             respond(stream, "200 OK", ctype, bytes);
             return;
         }
     }
 
-    // The UI itself is public: it's inert bytes. Everything under /api is
-    // gated on the shared token. No token configured (file missing) → the
-    // gate is open; that's the dev-mode escape hatch.
     let token = cfg.token().ok().flatten();
     if let Some(token) = &token {
         if !authorized(&req, token) {
-            json(stream, "401 Unauthorized", r#"{"error":"unauthorized"}"#);
+            json_err(stream, "401 Unauthorized", "unauthorized");
             return;
         }
     }
 
     // POST /api/engines/:name/:op — the control seam's web face (4.2).
     if req.method == "POST" {
-        if let Some(rest) = req.target.strip_prefix("/api/engines/") {
+        if let Some(rest) = path.strip_prefix("/api/engines/") {
             let Some((name, op)) = rest.split_once('/') else {
-                json(stream, "404 Not Found", r#"{"error":"not found"}"#);
+                json_err(stream, "404 Not Found", "not found");
                 return;
             };
-            let len: usize = req
-                .header("content-length")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0);
-            let mut body = vec![0u8; len];
-            if len > 0 && reader.read_exact(&mut body).is_err() {
-                respond(stream, "400 Bad Request", "text/plain", b"bad body");
-                return;
-            }
+            let body = match read_body(&mut reader, &req) {
+                Ok(b) => b,
+                Err(status) => {
+                    json_err(stream, status, "bad body");
+                    return;
+                }
+            };
             control_op(stream, cfg, ctrl, name, op, &body);
             return;
         }
     }
 
-    match (req.method.as_str(), req.target.as_str()) {
+    match (req.method.as_str(), path) {
         ("GET", "/api/health") => json(stream, "200 OK", r#"{"status":"ok"}"#),
         ("GET", "/api/engines") => {
             let catalog = Catalog::build(cfg);
             json(stream, "200 OK", &catalog.to_json());
         }
         ("POST", "/api/chat") => {
-            let len: usize = req
-                .header("content-length")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0);
-            let mut body = vec![0u8; len];
-            if len > 0 && reader.read_exact(&mut body).is_err() {
-                respond(stream, "400 Bad Request", "text/plain", b"bad body");
-                return;
-            }
+            let body = match read_body(&mut reader, &req) {
+                Ok(b) => b,
+                Err(status) => {
+                    json_err(stream, status, "bad body");
+                    return;
+                }
+            };
             relay::chat(cfg, stream, &body);
         }
-        _ => json(stream, "404 Not Found", r#"{"error":"not found"}"#),
+        _ => json_err(stream, "404 Not Found", "not found"),
     }
 }
 
@@ -205,11 +244,7 @@ fn control_op(
         .iter()
         .find(|e| e.name.eq_ignore_ascii_case(name));
     let Some(engine) = engine else {
-        json(
-            stream,
-            "404 Not Found",
-            &format!(r#"{{"error":"unknown engine: {name}"}}"#),
-        );
+        json_err(stream, "404 Not Found", &format!("unknown engine: {name}"));
         return;
     };
     let params: Value = if body.is_empty() {
@@ -260,11 +295,7 @@ fn control_op(
             }
         }
         _ => {
-            json(
-                stream,
-                "404 Not Found",
-                &format!(r#"{{"error":"unknown op: {op}"}}"#),
-            );
+            json_err(stream, "404 Not Found", &format!("unknown op: {op}"));
             return;
         }
     };
@@ -341,6 +372,9 @@ fn start_with(cfg: Config, listener: TcpListener, ctrl: std::sync::Arc<dyn Contr
             match listener.accept() {
                 Ok((stream, _)) => {
                     stream.set_nonblocking(false).expect("stream blocking");
+                    // Bound a slow/dribbling request head; the relay sets
+                    // its own (shorter) read timeout on the upstream.
+                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
                     let cfg = Arc::clone(&cfg);
                     let ctrl = Arc::clone(&ctrl);
                     std::thread::spawn(move || {
@@ -393,6 +427,7 @@ mod tests {
     use super::*;
     use crate::config::Engine;
     use crate::mock::{MockConfig, MockEngine};
+    use std::io::Read;
     use std::sync::Mutex;
 
     const TOKEN: &str = "test-token";
@@ -1042,5 +1077,37 @@ mod tests {
         assert_eq!(status, 502);
         assert!(body.contains("did not announce"), "{body}");
         assert!(body.contains("\"op\":\"swap\""));
+    }
+
+    #[test]
+    fn query_string_still_serves_assets() {
+        let (cfg, _dir) = test_config(None);
+        let server = start(cfg, TcpListener::bind("127.0.0.1:0").unwrap());
+        let (status, body) = get(server.port(), "/?v=1", None);
+        assert_eq!(status, 200);
+        assert!(body.contains("<!doctype html>"));
+        let (status, _) = get(server.port(), "/api/health?x=1", Some(TOKEN));
+        assert_eq!(status, 200);
+    }
+
+    #[test]
+    fn oversized_body_is_a_413_not_an_allocation() {
+        let (cfg, _dir) = test_config(None);
+        let server = start(cfg, TcpListener::bind("127.0.0.1:0").unwrap());
+        // Declare a body far over the cap but send nothing: the server
+        // must answer 413 from the header alone, not block on the body.
+        let stream = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+        let mut stream = stream;
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let req = format!(
+            "POST /api/chat HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\nContent-Length: {}\r\n\r\n",
+            MAX_BODY_BYTES + 1
+        );
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+        assert!(raw.contains("413"), "{raw}");
     }
 }

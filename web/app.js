@@ -382,6 +382,30 @@ function legacyCopy(text) {
 const esc = (s) =>
   String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
+// Assistant markdown is engine output, not trusted HTML: marked passes raw
+// tags through, so sanitize before innerHTML — drop active elements and
+// event-handler / javascript: attributes. (User messages go through esc().)
+function sanitizeHTML(html) {
+  if (typeof DOMParser === "undefined") {
+    return html
+      .replace(/<\/?(script|style|iframe|object|embed|form|link|meta|base)[^>]*>/gi, "")
+      .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      .replace(/\s(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, ' $1="#"');
+  }
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("script, style, iframe, object, embed, form, link, meta, base").forEach((el) => el.remove());
+  doc.querySelectorAll("*").forEach((el) => {
+    [...el.attributes].forEach((attr) => {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith("on")) el.removeAttribute(attr.name);
+      else if ((name === "href" || name === "src" || name === "action") && /^\s*(javascript:|data:text\/html)/i.test(attr.value)) {
+        el.setAttribute(attr.name, "#");
+      }
+    });
+  });
+  return doc.body.innerHTML;
+}
+
 /// One message's innards: role line, thinking block, body, error, stats,
 /// action row. Shared by the static renderer and the streaming view.
 /// `opts.static` gates the action row (the streaming view passes nothing —
@@ -414,7 +438,7 @@ function msgHTML(m, isUser, opts) {
   if (isUser || m.stub) {
     parts.push(`<div class="msg-body">${esc(m.content)}</div>`);
   } else if (m.content) {
-    parts.push(`<div class="msg-body">${marked.parse(m.content)}</div>`);
+    parts.push(`<div class="msg-body">${sanitizeHTML(marked.parse(m.content))}</div>`);
   }
 
   if (m.error) parts.push(`<div class="msg-error">⚠ ${esc(m.error)}</div>`);

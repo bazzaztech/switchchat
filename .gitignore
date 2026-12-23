@@ -1,6 +1,10 @@
 # Rust build artifacts
 /target/
 
+# Release binaries (make release); dist/ sources are tracked.
+/dist/switchchat
+/dist/switchchat-*
+
 # macOS
 .DS_Store
 
