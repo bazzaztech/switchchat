@@ -87,7 +87,14 @@ function ensureSession() {
 }
 
 function newSession() {
+  // A new chat inherits the current engine + model — the previous thread's
+  // selection is the natural starting point; it's the same engine family.
+  const prev = activeThread();
   const t = newThread();
+  if (prev) {
+    t.engine = prev.engine;
+    t.model = prev.model;
+  }
   state.threads.unshift(t);
   state.activeId = t.id;
   persistThreads();
@@ -1111,7 +1118,10 @@ function refreshRow() {
 /// entries, raise the switch-gate (§4.3). Selection is inert; the gate is
 /// the one intentional exception.
 function pickModel(engine, m) {
-  if (m.registry_key) {
+  // Already served/loaded → selection only, no swap gate (§4.3: the gate
+  // is for *changing* what's served, not for re-picking what's there).
+  const alreadyActive = ACTIVE_STATES.includes(m.state);
+  if (m.registry_key && !alreadyActive) {
     gatePending = {
       engine: engine.name,
       model: m.id,
