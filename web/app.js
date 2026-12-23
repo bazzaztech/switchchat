@@ -199,6 +199,7 @@ function iconButton(label, title) {
 }
 
 function renderChat() {
+  stickToBottom = true; // a fresh thread starts at the bottom
   const t = activeThread();
   $topbarTitle.textContent = t ? t.title : "switchchat";
 
@@ -506,12 +507,25 @@ function scrollBottom() {
   $messages.scrollTop = $messages.scrollHeight;
 }
 
-/// Scroll only if the reader is already near the bottom — don't yank
+// Scroll position ownership: a `scroll` listener tracks whether the reader
+// is at the bottom, so a swap can't guess from a mid-event value. Our own
+// programmatic scroll sets `programmaticScroll` so the listener doesn't
+// misread it. The flag is the single source of truth for follow-on-stream.
+let stickToBottom = true;
+let programmaticScroll = false;
+$messages.addEventListener("scroll", () => {
+  if (programmaticScroll) {
+    programmaticScroll = false;
+    return;
+  }
+  stickToBottom =
+    $messages.scrollHeight - $messages.scrollTop - $messages.clientHeight < 120;
+});
+
+/// Scroll only if the reader is still pinned to the bottom — don't yank
 /// someone reading history back to the newest token.
 function autoScroll() {
-  const near =
-    $messages.scrollHeight - $messages.scrollTop - $messages.clientHeight < 120;
-  if (near) $messages.scrollTop = $messages.scrollHeight;
+  if (stickToBottom) $messages.scrollTop = $messages.scrollHeight;
 }
 
 // ── send / stream (3.3) ───────────────────────────────────────────────
@@ -759,6 +773,7 @@ function renderStream() {
   const top = $messages.scrollTop;
   const height = $messages.scrollHeight;
   streamNode.innerHTML = msgHTML(streamMsg, false, { streaming: true });
+  programmaticScroll = true;
   $messages.scrollTop = top + ($messages.scrollHeight - height);
   // Code in flight is code incomplete — copy waits for the stream.
   streamNode.querySelectorAll(".code-copy").forEach((b) => {
@@ -773,11 +788,9 @@ function renderStream() {
       renderStream();
     };
   }
-  // Scroll only when the reader stays pinned to the bottom. Scrolled up
-  // (or hovering the message — reading it) → leave the position alone.
-  const near =
-    $messages.scrollHeight - $messages.scrollTop - $messages.clientHeight < 120;
-  if (near && !streamNode.matches(":hover"))
+  // Follow only while the reader is pinned. The scroll listener above owns
+  // the flag; hovering the message (reading it) also holds it.
+  if (stickToBottom && !streamNode.matches(":hover"))
     $messages.scrollTop = $messages.scrollHeight;
 }
 
