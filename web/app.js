@@ -186,6 +186,13 @@ function renderSidebar() {
 
     item.append(main, actions);
     item.onclick = () => selectSession(t.id);
+    if (streamRegistry.has(t.id)) {
+      const badge = document.createElement("span");
+      badge.className = "stream-badge";
+      badge.title = "streaming";
+      badge.textContent = "●";
+      main.append(badge);
+    }
     $list.append(item);
   }
 }
@@ -198,9 +205,42 @@ function iconButton(label, title) {
   return b;
 }
 
+/// The tab strip above the messages: one tab per thread with a live stream
+/// (≥2 when more than one is open). Clicking a tab hops to that thread
+/// without killing its stream — the reply object keeps accumulating while
+/// the badge/tab stays lit.
+function renderTabs() {
+  let bar = document.getElementById("stream-tabs");
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "stream-tabs";
+    document.getElementById("topbar").after(bar);
+  }
+  const entries = [...streamRegistry.entries()];
+  if (entries.length < 2) {
+    bar.hidden = true;
+    bar.textContent = "";
+    return;
+  }
+  bar.hidden = false;
+  bar.textContent = "";
+  for (const [id, info] of entries) {
+    const t = state.threads.find((x) => x.id === id);
+    const tab = document.createElement("button");
+    tab.className = "stream-tab" + (id === state.activeId ? " active" : "");
+    tab.title = `${info.engine} · ${info.model}`;
+    tab.textContent = (t?.title || "chat").slice(0, 28);
+    tab.onclick = () => selectSession(id);
+    bar.append(tab);
+  }
+}
+
 function renderChat() {
   stickToBottom = true; // a fresh thread starts at the bottom
   const t = activeThread();
+  streamNode = null;
+  streamBodyNode = null;
+  bodyPrev = null;
   $topbarTitle.textContent = t ? t.title : "switchchat";
 
   $messages.textContent = "";
@@ -544,13 +584,21 @@ let streamNode = null; // its DOM node
 let streamStreaming = false; // true while a stream is being rendered
 let streamBodyNode = null; // the body node renderStream owns
 let bodyPrev = null; // last rendered body HTML (for the diff)
+let streamThread = null; // the thread the live stream belongs to
 let rafPending = false;
+
+// Open streams are keyed by thread id: switching chats never kills a
+// stream, it just detaches the renderer — and the stream badge on the
+// sidebar / tab strip lets you hop back. One stream at a time (send is
+// gated per thread), but the registry makes the ownership explicit.
+const streamRegistry = new Map(); // threadId -> {reply, engine, model}
 
 async function send() {
   if (streamCtl) return; // streaming — the button is stop now
   const text = $input.value.trim();
   if (!text) return;
-  if (sendBlockReason()) {
+  const reason = sendBlockReason();
+  if (reason) {
     flashPicker();
     return; // cold/registry/unknown/no-selection — load it on purpose
   }
@@ -572,6 +620,7 @@ function regenerate() {
     flashPicker();
     return; // same gate as send — dispatch would 404 otherwise
   }
+
   const t = activeThread();
   if (!t || !t.messages.length) return;
   let i = t.messages.length - 1;
@@ -646,10 +695,13 @@ async function dispatch(t) {
       persistThreads();
       render();
       streamMsg = reply;
+      streamThread = t;
       streamNode = null;
       bodyPrev = null;
       streamBodyNode = null;
       streamStreaming = true;
+      streamRegistry.set(t.id, { reply, engine: t.engine, model: t.model });
+      renderTabs();
       const body = JSON.stringify({
         engine: t.engine, model: t.model,
         messages: historyFor(t, reply, s),
@@ -788,6 +840,11 @@ function streamBodyHTML(reply, streaming) {
 }
 
 function renderStream() {
+  // The stream's thread owns the renderer. If we switched chats mid-stream,
+  // the reply keeps accumulating (the reply object is shared) but the
+  // render targets only the active thread's message node — never the last
+  // element of another thread.
+  if (streamThread && streamThread.id !== state.activeId) return;
   if (!streamNode) streamNode = $messages.lastElementChild;
   if (!streamNode || !streamMsg) return;
   const reply = streamMsg;
@@ -881,7 +938,10 @@ function finalizeStream() {
   streamBodyNode = null;
   bodyPrev = null;
   streamStreaming = false;
+  if (streamThread) streamRegistry.delete(streamThread.id);
+  streamThread = null;
   setSendStreaming(false);
+  renderTabs();
   persistThreads(); // the reply (or its partial) is in the thread now
   render();
   updateSendButton();
@@ -1115,6 +1175,7 @@ function renderPicker() {
 /// The send button: live only when the selection is sendable (or a stream
 /// is running — then it's the stop button, always live).
 function updateSendButton() {
+  // While streaming the button is the stop control — it stays enabled.
   if (streamCtl) {
     $send.disabled = false;
     return;

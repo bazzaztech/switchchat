@@ -781,3 +781,34 @@ html, body {
   #sidebar.open { transform: translateX(0); }
   #messages { padding: 16px 10px 8px; }
 }
+
+/* ── stream tabs + sidebar badge ────────────────────────── */
+
+#stream-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 8px 18px 0;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+#stream-tabs[hidden] { display: none; }
+.stream-tab {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg2);
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.stream-tab.active { color: var(--fg); border-color: var(--accent); }
+.stream-badge {
+  display: inline-block;
+  margin-left: 6px;
+  color: var(--accent);
+  font-size: 9px;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse { 50% { opacity: 0.35; } }
