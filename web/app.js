@@ -541,6 +541,9 @@ const $send = document.getElementById("send");
 let streamCtl = null; // AbortController while a stream is live
 let streamMsg = null; // the live assistant message object
 let streamNode = null; // its DOM node
+let streamStreaming = false; // true while a stream is being rendered
+let streamBodyNode = null; // the body node renderStream owns
+let bodyPrev = null; // last rendered body HTML (for the diff)
 let rafPending = false;
 
 async function send() {
@@ -644,6 +647,9 @@ async function dispatch(t) {
       render();
       streamMsg = reply;
       streamNode = null;
+      bodyPrev = null;
+      streamBodyNode = null;
+      streamStreaming = true;
       const body = JSON.stringify({
         engine: t.engine, model: t.model,
         messages: historyFor(t, reply, s),
@@ -764,32 +770,106 @@ function scheduleStreamRender() {
 }
 
 /// Re-render only the streaming message — the thread stays put.
+///
+/// Diffing, not replacing: every frame swapped the message's whole
+/// innerHTML and ran marked.parse over the full text, so the cost grew
+/// with the reply and the swap snapped layout (the jitter). Now the
+/// static parts (role line, thought head, chips) keep their nodes; only
+/// the text nodes change. The body renders as plain text (no per-frame
+/// marked.parse) and the body node's height is held across re-renders so
+/// the column below stops jumping; finalizeStream swaps in the full
+/// markdown render once.
+
+function streamBodyHTML(reply, streaming) {
+  if (reply.content) {
+    return `<div class="msg-body">${streaming ? esc(reply.content) : sanitizeHTML(marked.parse(reply.content))}</div>`;
+  }
+  return "";
+}
+
 function renderStream() {
   if (!streamNode) streamNode = $messages.lastElementChild;
   if (!streamNode || !streamMsg) return;
-  // The innerHTML replace can snap scrollTop, and a scroll event mid-swap
-  // would poison autoScroll's pinned check — snapshot the scroll delta
-  // across the swap and restore it, then apply the pinned rule.
-  const top = $messages.scrollTop;
-  const height = $messages.scrollHeight;
-  streamNode.innerHTML = msgHTML(streamMsg, false, { streaming: true });
-  programmaticScroll = true;
-  $messages.scrollTop = top + ($messages.scrollHeight - height);
-  // Code in flight is code incomplete — copy waits for the stream.
-  streamNode.querySelectorAll(".code-copy").forEach((b) => {
-    b.disabled = true;
-    b.title = "Code incomplete";
-  });
-  const head = streamNode.querySelector(".thinking-head");
-  if (head) {
+  const reply = streamMsg;
+
+  // ── thought head (text only; toggle handler bound once) ──
+  let head = streamNode.querySelector(".thinking-head");
+  if (!head && reply.reasoning) {
+    const box = document.createElement("div");
+    box.className = "thinking";
+    box.innerHTML = `<div class="thinking-head"></div>`;
+    streamNode.insertBefore(box, streamNode.firstChild);
+    head = box.querySelector(".thinking-head");
     head.onclick = () => {
-      streamMsg.thinkingOpen = !streamMsg.thinkingOpen;
-      streamMsg.thinkingTouched = true; // a manual choice wins over auto
+      reply.thinkingOpen = !reply.thinkingOpen;
+      reply.thinkingTouched = true; // a manual choice wins over auto
       renderStream();
     };
   }
-  // Follow only while the reader is pinned. The scroll listener above owns
-  // the flag; hovering the message (reading it) also holds it.
+  if (head) {
+    head.textContent = `◦ thought · ${estTokens(reply.reasoning)} tokens ${reply.thinkingOpen ? "▾" : "▸"}`;
+    let body = streamNode.querySelector(".thinking-body");
+    if (reply.thinkingOpen) {
+      if (!body) {
+        body = document.createElement("div");
+        body.className = "thinking-body";
+        head.after(body);
+      }
+      body.textContent = reply.reasoning;
+    } else if (body) {
+      body.remove();
+    }
+  }
+
+  // ── tool chips (append-only during a stream) ──
+  const chips = [...streamNode.querySelectorAll(".tool-chip")];
+  for (let i = 0; i < (reply.toolCalls?.length || 0); i++) {
+    const c = reply.toolCalls[i];
+    let first = "";
+    try { first = Object.values(JSON.parse(c.arguments || "{}"))[0] ?? ""; } catch {}
+    const text = `🔍 ${c.name}${first ? " · " + String(first).slice(0, 60) : ""}`;
+    if (!chips[i]) {
+      const chip = document.createElement("div");
+      chip.className = "tool-chip";
+      chip.textContent = text;
+      streamNode.insertBefore(chip, streamNode.querySelector(".msg-body") || null);
+      chips.push(chip);
+    } else if (chips[i].textContent !== text) {
+      chips[i].textContent = text;
+    }
+  }
+
+  // ── body: plain text while streaming (no per-frame parse), height held ──
+  if (!streamBodyNode) {
+    streamBodyNode = document.createElement("div");
+    streamNode.appendChild(streamBodyNode);
+  }
+  const html = streamBodyHTML(reply, true);
+  if (html !== bodyPrev) {
+    const h = streamBodyNode.offsetHeight;
+    streamBodyNode.innerHTML = html;
+    if (stickToBottom) streamBodyNode.style.minHeight = h + "px";
+    bodyPrev = html;
+  }
+
+  // ── error + stats ──
+  let errNode = streamNode.querySelector(".msg-error");
+  if (reply.error && !errNode) {
+    errNode = document.createElement("div");
+    errNode.className = "msg-error";
+    streamNode.appendChild(errNode);
+  }
+  if (errNode) errNode.textContent = `⚠ ${reply.error}`;
+  let statsNode = streamNode.querySelector(".stats");
+  if (reply.timings && !statsNode) {
+    statsNode = document.createElement("div");
+    statsNode.className = "stats";
+    streamNode.appendChild(statsNode);
+  }
+  if (statsNode) statsNode.textContent = reply.timings ? statsLine(reply.timings) : "";
+
+  // ── scroll: follow only while pinned ──
+  programmaticScroll = true;
   if (stickToBottom && !streamNode.matches(":hover"))
     $messages.scrollTop = $messages.scrollHeight;
 }
@@ -798,6 +878,9 @@ function finalizeStream() {
   streamCtl = null;
   streamNode = null;
   streamMsg = null;
+  streamBodyNode = null;
+  bodyPrev = null;
+  streamStreaming = false;
   setSendStreaming(false);
   persistThreads(); // the reply (or its partial) is in the thread now
   render();
