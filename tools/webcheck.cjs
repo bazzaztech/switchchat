@@ -308,6 +308,35 @@ async function main() {
     String(d.querySelectorAll(".msg").length),
   );
 
+  // 5d. Streaming scroll — pinned follow, scrolled-up hold, body anchor.
+  // jsdom has no layout, so scroll metrics are defined on #messages; the
+  // bugs these catch: renderStream set programmaticScroll on *every*
+  // frame (swallowing the next user scroll event, so the next token
+  // yanked the reader back to the bottom) and rebuilt the body via
+  // innerHTML, destroying the browser's scroll anchor mid-message.
+  w.eval(`(function () {
+    const el = document.getElementById("messages");
+    const m = window.__metrics = { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 };
+    Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => m.scrollHeight });
+    Object.defineProperty(el, "clientHeight", { configurable: true, get: () => m.clientHeight });
+    Object.defineProperty(el, "scrollTop", { configurable: true, get: () => m.scrollTop, set: (v) => { m.scrollTop = v; } });
+    const t = state.threads[0];
+    const reply = { role: "assistant", content: "first line", reasoning: "", thinkingOpen: false, thinkingTouched: true, engine: "LLAMA.CPP", model: "X", ts: 1, timings: null, toolCalls: [] };
+    t.messages.push(reply);
+    streamMsg = reply; streamThread = t; streamNode = null; streamBodyNode = null; bodyPrev = null;
+    render();
+    window.__reply = reply;
+  })()`);
+  w.eval(`__metrics.scrollHeight = 1200; __metrics.scrollTop = 700; stickToBottom = true; programmaticScroll = false; __reply.content = "first line\\nsecond line"; renderStream();`);
+  check("stream follows when pinned", w.eval("__metrics.scrollTop") === 1200, String(w.eval("__metrics.scrollTop")));
+  const bodyEl = w.eval("streamBodyNode.firstElementChild || streamBodyNode");
+  w.eval(`__reply.content += "\\nthird line"; renderStream();`);
+  check("stream body node survives a delta", (w.eval("streamBodyNode.firstElementChild || streamBodyNode") === bodyEl) && bodyEl.textContent.includes("third line"), "body node replaced");
+  w.eval(`__metrics.scrollHeight = 2000; __metrics.scrollTop = 1000; stickToBottom = true; programmaticScroll = false; __reply.content += "\\nfourth line"; renderStream();`);
+  check("stream does not yank when scrolled up", w.eval("__metrics.scrollTop") === 1000, String(w.eval("__metrics.scrollTop")));
+  w.eval(`stickToBottom = false; programmaticScroll = false; __reply.content += "\\nfifth line"; renderStream();`);
+  check("no programmaticScroll flag when not scrolling", w.eval("programmaticScroll") === false, String(w.eval("programmaticScroll")));
+
   // Report.
   let failed = 0;
   for (const c of checks) {

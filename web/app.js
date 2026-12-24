@@ -608,6 +608,10 @@ function scrollBottom() {
 // is at the bottom, so a swap can't guess from a mid-event value. Our own
 // programmatic scroll sets `programmaticScroll` so the listener doesn't
 // misread it. The flag is the single source of truth for follow-on-stream.
+const STICK_PX = 120; // within this of the bottom, the reader is "pinned"
+function distanceFromBottom() {
+  return $messages.scrollHeight - $messages.scrollTop - $messages.clientHeight;
+}
 let stickToBottom = true;
 let programmaticScroll = false;
 $messages.addEventListener("scroll", () => {
@@ -615,8 +619,7 @@ $messages.addEventListener("scroll", () => {
     programmaticScroll = false;
     return;
   }
-  stickToBottom =
-    $messages.scrollHeight - $messages.scrollTop - $messages.clientHeight < 120;
+  stickToBottom = distanceFromBottom() < STICK_PX;
 });
 
 /// Scroll only if the reader is still pinned to the bottom — don't yank
@@ -640,7 +643,7 @@ let streamMsg = null; // the live assistant message object
 let streamNode = null; // its DOM node
 let streamStreaming = false; // true while a stream is being rendered
 let streamBodyNode = null; // the body node renderStream owns
-let bodyPrev = null; // last rendered body HTML (for the diff)
+let bodyPrev = null; // last rendered body text (for the diff)
 let streamThread = null; // the thread the live stream belongs to
 let rafPending = false;
 
@@ -883,17 +886,11 @@ function scheduleStreamRender() {
 /// innerHTML and ran marked.parse over the full text, so the cost grew
 /// with the reply and the swap snapped layout (the jitter). Now the
 /// static parts (role line, thought head, chips) keep their nodes; only
-/// the text nodes change. The body renders as plain text (no per-frame
-/// marked.parse) and the body node's height is held across re-renders so
-/// the column below stops jumping; finalizeStream swaps in the full
-/// markdown render once.
-
-function streamBodyHTML(reply, streaming) {
-  if (reply.content) {
-    return `<div class="msg-body">${streaming ? esc(reply.content) : sanitizeHTML(marked.parse(reply.content))}</div>`;
-  }
-  return "";
-}
+/// the text nodes change. The body is one persistent .msg-body node
+/// updated via textContent (no per-frame innerHTML rebuild — that
+/// destroyed the browser's scroll anchor every delta, so a reader
+/// scrolled up into the streaming message got snapped around).
+/// finalizeStream swaps in the full markdown render once.
 
 function renderStream() {
   // The stream's thread owns the renderer. If we switched chats mid-stream,
@@ -904,6 +901,14 @@ function renderStream() {
   if (!streamNode) streamNode = $messages.lastElementChild;
   if (!streamNode || !streamMsg) return;
   const reply = streamMsg;
+
+  // Pinned-ness is decided *before* this frame grows the body: growth
+  // alone pushes a bottom reader away from the bottom, and a user scroll
+  // may not have fired its scroll event yet (the listener's flag can
+  // still be stale-true). scrollTop itself is current, so read the
+  // distance now — not the flag — or the next token yanks the reader
+  // back to the bottom.
+  const wasPinned = stickToBottom && distanceFromBottom() < STICK_PX;
 
   // ── thought head (text only; toggle handler bound once) ──
   let head = streamNode.querySelector(".thinking-head");
@@ -952,17 +957,15 @@ function renderStream() {
     }
   }
 
-  // ── body: plain text while streaming (no per-frame parse), height held ──
+  // ── body: one persistent node, text only (no per-frame parse) ──
   if (!streamBodyNode) {
     streamBodyNode = document.createElement("div");
+    streamBodyNode.className = "msg-body";
     streamNode.appendChild(streamBodyNode);
   }
-  const html = streamBodyHTML(reply, true);
-  if (html !== bodyPrev) {
-    const h = streamBodyNode.offsetHeight;
-    streamBodyNode.innerHTML = html;
-    if (stickToBottom) streamBodyNode.style.minHeight = h + "px";
-    bodyPrev = html;
+  if (reply.content !== bodyPrev) {
+    streamBodyNode.textContent = reply.content;
+    bodyPrev = reply.content;
   }
 
   // ── error + stats ──
@@ -981,10 +984,14 @@ function renderStream() {
   }
   if (statsNode) statsNode.textContent = reply.timings ? statsLine(reply.timings) : "";
 
-  // ── scroll: follow only while pinned ──
-  programmaticScroll = true;
-  if (stickToBottom && !streamNode.matches(":hover"))
+  // ── scroll: follow only if pinned *before* this frame grew the body ──
+  // The flag is set only when we actually scroll: set on every frame, it
+  // swallowed the next user scroll event, stickToBottom stayed true, and
+  // the next token yanked the reader back to the bottom — the stutter.
+  if (wasPinned && !streamNode.matches(":hover") && distanceFromBottom() > 0) {
+    programmaticScroll = true;
     $messages.scrollTop = $messages.scrollHeight;
+  }
 }
 
 function finalizeStream() {
