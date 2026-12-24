@@ -306,7 +306,8 @@ function renderChat() {
     hint.className = "empty-hint";
     const big = document.createElement("div");
     big.className = "big";
-    big.textContent = "⇄";
+    // reuse the sidebar mark (single source of truth for the logo geometry)
+    big.appendChild(document.querySelector(".logo-mark").cloneNode(true));
     hint.append(
       big,
       document.createTextNode("Every local engine, one chat."),

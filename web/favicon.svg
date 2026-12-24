@@ -1,18 +1,21 @@
-<!-- switchchat favicon: an S drawn as two parallel strokes, one accent
-     and one green, running the length of the S. Halfway down they swap
-     colours: accent left / green right above the midline, green left /
-     accent right below it. The switch, in one glyph.
-     Colours are the webui palette (accent / green on the dark tile). -->
-<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-  <rect x="1" y="1" width="30" height="30" rx="7" fill="#1e2128" stroke="#2e333e"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <rect x="1" y="1" width="30" height="30" rx="7" fill="#1e2128" stroke="#2e333e" stroke-width="0.6"/>
   <defs>
-    <clipPath id="top"><rect x="0" y="0" width="32" height="16"/></clipPath>
-    <clipPath id="bot"><rect x="0" y="16" width="32" height="16"/></clipPath>
-    <path id="s-left" d="M 21 9.5 C 21 7 19.5 5.8 16.5 5.8 C 13.5 5.8 11 7.3 11 10.5 C 11 13.5 13 14.6 16 15.8 C 19 17 21 18.2 21 21 C 21 24 19.5 26.2 16.5 26.2 C 13.5 26.2 11 24.7 11 22.5" transform="translate(-3.2 0)"/>
-    <path id="s-right" d="M 21 9.5 C 21 7 19.5 5.8 16.5 5.8 C 13.5 5.8 11 7.3 11 10.5 C 11 13.5 13 14.6 16 15.8 C 19 17 21 18.2 21 21 C 21 24 19.5 26.2 16.5 26.2 C 13.5 26.2 11 24.7 11 22.5" transform="translate(3.2 0)"/>
+    <path id="a1" d="M22.79 8.37 L22.61 7.80 L22.36 7.20 L22.05 6.63 L21.69 6.08 L21.28 5.57 L20.82 5.10 L20.32 4.68 L19.79 4.30 L19.22 3.98 L18.63 3.71 L18.01 3.49 L17.38 3.34 L16.73 3.24 L16.08 3.20 L15.42 3.22 L14.78 3.31 L14.14 3.45 L13.52 3.65 L12.92 3.91 L12.34 4.22 L11.80 4.59 L11.29 5.00 L10.83 5.46 L10.41 5.96 L10.03 6.49 L9.71 7.06 L9.44 7.66 L9.23 8.28 L9.08 8.91 L8.98 9.56 L8.95 10.21 L8.98 10.86 L9.06 11.51 L9.21 12.15 L9.42 12.77 L9.68 13.37 L9.99 13.94 L10.36 14.48 L10.78 14.98 L11.24 15.45 L11.74 15.87 L12.28 16.24 L12.85 16.56 L13.44 16.82 L14.06 17.03 L14.70 17.18 L15.35 17.27 L15.94 17.30"/>
+    <path id="a2" d="M15.94 17.30 L16.41 17.32 L16.82 17.38 L17.22 17.47 L17.61 17.60 L17.99 17.77 L18.35 17.97 L18.69 18.20 L19.01 18.47 L19.30 18.76 L19.56 19.08 L19.79 19.42 L19.99 19.78 L20.16 20.16 L20.29 20.55 L20.38 20.95 L20.43 21.36 L20.45 21.77 L20.43 22.19 L20.37 22.59 L20.27 23.00 L20.14 23.39 L19.97 23.76 L19.77 24.12 L19.53 24.46 L19.26 24.77 L18.97 25.06 L18.65 25.32 L18.31 25.55 L17.95 25.75 L17.57 25.91 L17.18 26.04 L16.77 26.13 L16.36 26.19 L15.95 26.20 L15.54 26.18 L15.13 26.11 L14.73 26.02 L14.34 25.88 L13.97 25.71 L13.61 25.50 L13.27 25.27 L12.96 25.00 L12.67 24.70 L12.41 24.38 L12.18 24.04 L11.99 23.67 L11.83 23.29 L11.68 22.84"/>
+    <path id="b1" d="M20.32 9.16 L20.17 8.71 L20.01 8.33 L19.82 7.96 L19.59 7.62 L19.33 7.30 L19.04 7.00 L18.73 6.73 L18.39 6.50 L18.03 6.29 L17.66 6.12 L17.27 5.98 L16.87 5.89 L16.46 5.82 L16.05 5.80 L15.64 5.81 L15.23 5.87 L14.82 5.96 L14.43 6.09 L14.05 6.25 L13.69 6.45 L13.35 6.68 L13.03 6.94 L12.74 7.23 L12.47 7.54 L12.23 7.88 L12.03 8.24 L11.86 8.61 L11.73 9.00 L11.63 9.41 L11.57 9.81 L11.55 10.23 L11.57 10.64 L11.62 11.05 L11.71 11.45 L11.84 11.84 L12.01 12.22 L12.21 12.58 L12.44 12.92 L12.70 13.24 L12.99 13.53 L13.31 13.80 L13.65 14.03 L14.01 14.23 L14.39 14.40 L14.78 14.53 L15.18 14.62 L15.59 14.68 L16.06 14.70"/>
+    <path id="b2" d="M16.06 14.70 L16.65 14.73 L17.30 14.82 L17.94 14.97 L18.56 15.18 L19.15 15.44 L19.72 15.76 L20.26 16.13 L20.76 16.55 L21.22 17.02 L21.64 17.52 L22.01 18.06 L22.32 18.63 L22.58 19.23 L22.79 19.85 L22.94 20.49 L23.02 21.14 L23.05 21.79 L23.02 22.44 L22.92 23.09 L22.77 23.72 L22.56 24.34 L22.29 24.94 L21.97 25.51 L21.59 26.04 L21.17 26.54 L20.71 27.00 L20.20 27.41 L19.66 27.78 L19.08 28.09 L18.48 28.35 L17.86 28.55 L17.22 28.69 L16.58 28.78 L15.92 28.80 L15.27 28.76 L14.62 28.66 L13.99 28.51 L13.37 28.29 L12.78 28.02 L12.21 27.70 L11.68 27.32 L11.18 26.90 L10.72 26.43 L10.31 25.92 L9.95 25.37 L9.64 24.80 L9.39 24.20 L9.21 23.63"/>
   </defs>
-  <use href="#s-left" fill="none" stroke="#7aa2f7" stroke-width="3.4" stroke-linecap="round" clip-path="url(#top)"/>
-  <use href="#s-right" fill="none" stroke="#9ece6a" stroke-width="3.4" stroke-linecap="round" clip-path="url(#top)"/>
-  <use href="#s-left" fill="none" stroke="#9ece6a" stroke-width="3.4" stroke-linecap="round" clip-path="url(#bot)"/>
-  <use href="#s-right" fill="none" stroke="#7aa2f7" stroke-width="3.4" stroke-linecap="round" clip-path="url(#bot)"/>
+  <g fill="none" stroke-width="2.6" stroke-linecap="butt" stroke-linejoin="round">
+    <use href="#a1" stroke="#7aa2f7"/>
+    <use href="#a2" stroke="#9ece6a"/>
+    <use href="#b1" stroke="#9ece6a"/>
+    <use href="#b2" stroke="#7aa2f7"/>
+  </g>
+  <g>
+    <circle cx="22.79" cy="8.37" r="1.3" fill="#7aa2f7"/>
+    <circle cx="11.68" cy="22.84" r="1.3" fill="#9ece6a"/>
+    <circle cx="20.32" cy="9.16" r="1.3" fill="#9ece6a"/>
+    <circle cx="9.21" cy="23.63" r="1.3" fill="#7aa2f7"/>
+  </g>
 </svg>

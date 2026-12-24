@@ -59,7 +59,15 @@ html, body {
   border-bottom: 1px solid var(--border);
 }
 
-.logo { font-weight: 650; letter-spacing: 0.02em; }
+.logo {
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.logo-mark { width: 20px; height: 20px; flex-shrink: 0; }
 
 .icon-btn {
   background: none;
@@ -384,7 +392,8 @@ html, body {
   text-align: center;
   color: var(--fg-dim);
 }
-.empty-hint .big { font-size: 30px; margin-bottom: 8px; }
+.empty-hint .big { margin-bottom: 14px; }
+.empty-hint .logo-mark { width: 52px; height: 52px; }
 
 /* ── composer ────────────────────────────────────────────── */
 
