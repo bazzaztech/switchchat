@@ -410,6 +410,13 @@ Sidebar: list / new / rename / delete. The active engine+model is stored per thr
   `TextDecoder`; parse SSE in the browser (the relay is a pure pipe — §6). Markdown
   via vendored `marked`; code blocks rendered incrementally with a
   `requestAnimationFrame`-throttled re-render to avoid jank on long threads.
+- **Inline modals, no native popups.** Rename, delete-confirm, and the token ask
+  (both 401 paths) go through the dialog overlay — the switch-gate's card
+  vocabulary — never `prompt()`/`confirm()`/`alert()`. Native widgets render
+  per-OS, confuse kiosk browsers, and webcheck can only stub them (a stubbed
+  popup is invisible to the check); the inline dialog is inspectable, themed,
+  and Esc/Enter-aware. An AGENTS.md convention: the webcheck's stubs are traps
+  — the run fails if a native popup ever fires.
 - **No framework, no bundler, no `node_modules`.** Mirror Llama Chat's *behavior*,
   not its SvelteKit toolchain.
 

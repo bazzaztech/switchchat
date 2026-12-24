@@ -23,9 +23,22 @@ async function main() {
     resources: "usable",
     pretendToBeVisual: true,
     beforeParse(window) {
-      // The page may prompt for the token on a 401; confirm for deletes.
-      window.prompt = () => "";
-      window.confirm = () => true;
+      // Native popups are banned (AGENTS.md: no prompt/confirm/alert —
+      // every question is an inline dialog). The stubs are *traps*: any
+      // native call that fires is recorded and fails the run's last check.
+      // (They also keep a stray one from blocking jsdom.)
+      window.__popups = [];
+      window.prompt = () => {
+        window.__popups.push("prompt");
+        return "";
+      };
+      window.confirm = () => {
+        window.__popups.push("confirm");
+        return true;
+      };
+      window.alert = () => {
+        window.__popups.push("alert");
+      };
       // jsdom's crypto may lack randomUUID depending on version.
       if (window.crypto && !window.crypto.randomUUID) {
         window.crypto.randomUUID = () =>
@@ -72,7 +85,10 @@ async function main() {
 
   const w = dom.window;
   const d = w.document;
-  const cs = (id) => w.getComputedStyle(d.getElementById(id)).display;
+  const cs = (id) => {
+    const el = d.getElementById(id);
+    return el ? w.getComputedStyle(el).display : "(missing)";
+  };
 
   const checks = [];
   const check = (name, pass, detail) =>
@@ -453,6 +469,56 @@ async function main() {
   check("cut stream is named", /ended early/.test(sse.early || ""), String(sse.early));
   check("max_tokens stop is named", /max_tokens/.test(sse.capped || ""), String(sse.capped));
   check("empty/error reply gets no note", sse.aborted === null, String(sse.aborted));
+
+  // 7. The inline dialog — no native popups (AGENTS convention). Rename,
+  // delete-confirm and the token ask are modals: inspectable, themed,
+  // Esc/Enter-aware — and the popup traps above stay empty.
+  check("dialog hidden on load", cs("dialog-overlay") === "none", cs("dialog-overlay"));
+  w.eval(`renameSession(state.threads[0].id)`);
+  await new Promise((r) => setTimeout(r, 80));
+  check("rename opens the inline dialog", cs("dialog-overlay") === "flex", cs("dialog-overlay"));
+  const dlgInput = d.querySelector(".dialog-input");
+  check(
+    "rename pre-fills the title",
+    !!dlgInput && dlgInput.value.length > 0,
+    dlgInput ? dlgInput.value : "(no input)",
+  );
+  if (dlgInput) dlgInput.value = "renamed by modal";
+  d.getElementById("dialog-ok")?.click();
+  await new Promise((r) => setTimeout(r, 60));
+  check(
+    "ok renames the session",
+    w.eval(`state.threads[0].title`) === "renamed by modal",
+    String(w.eval(`state.threads[0].title`)),
+  );
+  check("dialog closes after ok", cs("dialog-overlay") === "none", cs("dialog-overlay"));
+  w.eval(`deleteSession(state.threads[0].id)`);
+  await new Promise((r) => setTimeout(r, 80));
+  check("delete raises the confirm dialog", cs("dialog-overlay") === "flex", cs("dialog-overlay"));
+  check(
+    "confirm dialog names the chat",
+    (d.getElementById("dialog-body")?.textContent || "").includes("renamed by modal"),
+    (d.getElementById("dialog-body")?.textContent || "(missing)").slice(0, 60),
+  );
+  d.getElementById("dialog-cancel")?.click();
+  await new Promise((r) => setTimeout(r, 60));
+  check(
+    "cancel keeps the chat",
+    w.eval(`state.threads.length`) >= 1 && cs("dialog-overlay") === "none",
+  );
+  w.eval(
+    `(typeof askToken === "function" ? askToken() : Promise.resolve("missing")).then((v) => { window.__tok = v; })`,
+  );
+  await new Promise((r) => setTimeout(r, 80));
+  check(
+    "token dialog is a password input",
+    (d.querySelector(".dialog-input") || {}).type === "password",
+    String((d.querySelector(".dialog-input") || {}).type),
+  );
+  d.getElementById("dialog-cancel")?.click();
+  await new Promise((r) => setTimeout(r, 60));
+  check("token cancel resolves null", w.__tok === null, String(w.__tok));
+  check("no native popup ever fired", (w.__popups || []).length === 0, (w.__popups || []).join(","));
 
   // Report.
   let failed = 0;

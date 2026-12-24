@@ -114,10 +114,10 @@ function selectSession(id) {
   render();
 }
 
-function renameSession(id) {
+async function renameSession(id) {
   const t = state.threads.find((x) => x.id === id);
   if (!t) return;
-  const title = prompt("Rename session", t.title);
+  const title = await askText({ title: "Rename session", value: t.title, okLabel: "Rename" });
   if (title && title.trim()) {
     t.title = title.trim().slice(0, 80);
     persistThreads();
@@ -125,10 +125,15 @@ function renameSession(id) {
   }
 }
 
-function deleteSession(id) {
+async function deleteSession(id) {
   const t = state.threads.find((x) => x.id === id);
   if (!t) return;
-  if (!confirm(`Delete "${t.title}"?`)) return;
+  const yes = await askConfirm(
+    "Delete chat",
+    `Delete "${t.title}"? Its messages go with it.`,
+    "Delete",
+  );
+  if (!yes) return;
   state.threads = state.threads.filter((x) => x.id !== id);
   state.openTabs = state.openTabs.filter((x) => x !== id);
   if (streamRegistry.has(id)) {
@@ -812,7 +817,7 @@ async function dispatch(t) {
         body, signal: ctl.signal,
       });
       if (res.status === 401) {
-        const token = prompt("switchchat token\n(cat ~/.config/switchchat/token on the server)");
+        const token = await askToken();
         if (token !== null && token.trim()) {
           state.settings.token = token.trim();
           persistSettings();
@@ -1249,11 +1254,7 @@ async function fetchCatalog(retryOn401 = true) {
     return;
   }
   if (res.status === 401 && retryOn401) {
-    const token = prompt(
-      "switchchat token\n" +
-        "(switchchat's own shared token — not an engine api key.\n" +
-        "Find it on the server:  cat ~/.config/switchchat/token)",
-    );
+    const token = await askToken();
     if (token !== null && token.trim()) {
       state.settings.token = token.trim();
       persistSettings();
@@ -1574,6 +1575,105 @@ function hideSwitchStatus() {
 }
 $switchStatus.onclick = hideSwitchStatus;
 
+// ── the inline dialog (no native popups) ────────────────────────────────
+//
+// Every question the app asks — rename, delete-confirm, token entry — is
+// this modal, never a native prompt()/confirm()/alert(): native widgets
+// render per-OS, a kiosk browser has no idea what to do with one, and
+// webcheck can only *stub* them (a stubbed popup is invisible to the
+// check). Same card vocabulary as the switch-gate. Esc and a backdrop
+// click cancel; Enter (with an input) is OK.
+//
+// askConfirm resolves true/false; askText resolves the string or null
+// (cancel). One dialog at a time — opening one settles any stale promise
+// rather than swallowing it.
+
+const $dlg = document.getElementById("dialog-overlay");
+const $dlgTitle = document.getElementById("dialog-title");
+const $dlgBody = document.getElementById("dialog-body");
+const $dlgOk = document.getElementById("dialog-ok");
+const $dlgCancel = document.getElementById("dialog-cancel");
+
+let dialogResolve = null; // set while a dialog is open
+let dialogInput = null; // the input element, when this dialog has one
+
+function openDialog({ title, note, value, inputType, placeholder, okLabel, cancelLabel }) {
+  settleDialog(dialogInput ? null : false); // a stale dialog settles, never lingers
+  $dlgTitle.textContent = title;
+  $dlgBody.textContent = "";
+  dialogInput = null;
+  if (note) {
+    const n = document.createElement("div");
+    n.className = "dialog-note";
+    n.textContent = note;
+    $dlgBody.append(n);
+  }
+  if (value !== undefined || inputType) {
+    dialogInput = document.createElement("input");
+    dialogInput.className = "dialog-input";
+    dialogInput.type = inputType || "text";
+    dialogInput.value = value ?? "";
+    if (placeholder) dialogInput.placeholder = placeholder;
+    dialogInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        $dlgOk.click();
+      }
+    });
+    $dlgBody.append(dialogInput);
+  }
+  $dlgOk.textContent = okLabel || "OK";
+  $dlgCancel.textContent = cancelLabel || "Cancel";
+  $dlg.hidden = false;
+  if (dialogInput) {
+    dialogInput.focus();
+    dialogInput.select();
+  }
+}
+
+function settleDialog(result) {
+  const resolve = dialogResolve;
+  dialogResolve = null;
+  dialogInput = null;
+  $dlg.hidden = true;
+  if (resolve) resolve(result);
+}
+
+$dlgOk.onclick = () => settleDialog(dialogInput ? dialogInput.value : true);
+$dlgCancel.onclick = () => settleDialog(dialogInput ? null : false);
+$dlg.onclick = (e) => {
+  if (e.target === $dlg) settleDialog(dialogInput ? null : false);
+};
+
+function askConfirm(title, note, okLabel) {
+  openDialog({ title, note, okLabel });
+  return new Promise((resolve) => {
+    dialogResolve = resolve;
+  });
+}
+
+function askText(opts) {
+  openDialog(opts);
+  return new Promise((resolve) => {
+    dialogResolve = resolve;
+  });
+}
+
+/// The token prompt, in one place — both 401 paths (catalog + chat) ask
+/// through it. Pre-filled with the saved token; cancel resolves null.
+function askToken() {
+  return askText({
+    title: "switchchat token",
+    note:
+      "switchchat's own shared token — not an engine api key.\n" +
+      "Find it on the server:  cat ~/.config/switchchat/token",
+    value: state.settings.token || "",
+    inputType: "password",
+    placeholder: "token",
+    okLabel: "Unlock",
+  });
+}
+
 // ── settings modal (3.5 → 4.5) ───────────────────────────────────────────
 //
 // Global settings (threads remember engine+model; per-thread overrides are
@@ -1687,12 +1787,21 @@ $settings.onclick = (e) => {
   if (e.target === $settings) $settings.hidden = true;
 };
 
-// Esc closes the modal; Esc while streaming stops the stream (abort → the
-// relay's broken pipe ends the upstream generation). ⌘/Ctrl+K new chat;
-// `/` focuses the composer when not already typing.
+// Esc closes the topmost thing: the dialog, then the drawer, then the
+// stream (abort → the relay's broken pipe ends the upstream generation).
+// ⌘/Ctrl+K new chat; `/` focuses the composer when not already typing.
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$settings.hidden) $settings.hidden = true;
-  if (e.key === "Escape" && streamCtl) streamCtl.abort();
+  if (e.key === "Escape") {
+    if (!$dlg.hidden) {
+      settleDialog(dialogInput ? null : false);
+      return;
+    }
+    if (!$settings.hidden) {
+      $settings.hidden = true;
+      return;
+    }
+    if (streamCtl) streamCtl.abort();
+  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
     newSession();

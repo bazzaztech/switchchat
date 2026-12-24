@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `4.4 · packaging & release` (tools 4.6/4.7, the web polish 4.8, and stream integrity 4.9 done; 4.4's Makefile/dist/install.sh shipped, GitHub Actions on `v*` tags still open)
+**▶ Next up:** `4.4 · packaging & release` (tools 4.6/4.7, the web polish 4.8, stream integrity 4.9, turn-scoped delete 4.10, inline dialogs 4.11 done; 4.4's Makefile/dist/install.sh shipped, GitHub Actions on `v*` tags still open)
 
 ---
 

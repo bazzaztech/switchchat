@@ -533,7 +533,8 @@ html, body {
 
 /* ── the switch-gate (§4.3) ───────────────────────────── */
 
-#gate-overlay {
+#gate-overlay,
+#dialog-overlay {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.45);
@@ -575,6 +576,35 @@ html, body {
   color: #fff;
 }
 
+/* ── the inline dialog (§4.9) ─────────────────────────────
+   Every question the app asks — rename, delete-confirm, token
+   entry — is this modal, never a native prompt()/confirm().
+   The gate card is the vocabulary; the body carries an optional
+   note and an optional input. */
+
+.dialog-note {
+  color: var(--fg-dim);
+  font-size: 13px;
+  white-space: pre-line;
+  margin-bottom: 12px;
+}
+
+.dialog-input {
+  width: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 14px;
+}
+
+.dialog-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 /* ── switch status bar ────────────────────────────────── */
 
 #switch-status {
@@ -597,6 +627,7 @@ html, body {
    switch-popup that opened on load and could not be dismissed.) */
 
 #gate-overlay[hidden],
+#dialog-overlay[hidden],
 #settings-overlay[hidden],
 #switch-status[hidden] {
   display: none;
