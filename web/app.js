@@ -564,8 +564,8 @@ function msgHTML(m, isUser, opts) {
   }
 
   if (m.error) parts.push(`<div class="msg-error">⚠ ${esc(m.error)}</div>`);
-  if (m.timings) {
-    const stats = statsLine(m.timings);
+  if (m.timings || m.usage) {
+    const stats = statsLine(m);
     if (stats) parts.push(`<div class="stats">${esc(stats)}</div>`);
   }
 
@@ -584,14 +584,26 @@ function msgHTML(m, isUser, opts) {
 }
 
 /// The engines report their own speeds — no client-side computation (§4.6).
-function statsLine(t) {
+/// Plus the usage chunk when the engine sent one: `ctx <prompt>+<completion>`
+/// — context in/out in tokens, engine-reported, never estimated.
+function statsLine(m) {
+  const t = m.timings || {};
   const bits = [];
   if (t.predicted_per_second) bits.push(`${t.predicted_per_second.toFixed(1)} tok/s`);
   if (t.prompt_per_second) bits.push(`prompt ${t.prompt_per_second.toFixed(0)} t/s`);
   if (t.cache_n != null) bits.push(`cache ${t.cache_n}`);
   if (t.draft_n != null && t.draft_n_accepted != null)
     bits.push(`draft ${t.draft_n_accepted}/${t.draft_n}`);
+  const u = m.usage;
+  if (u && (u.prompt_tokens != null || u.completion_tokens != null)) {
+    bits.push(`ctx ${fmtTok(u.prompt_tokens ?? 0)}+${fmtTok(u.completion_tokens ?? 0)}`);
+  }
   return bits.join(" · ");
+}
+
+/// Token counts for the stats line: 4213 → "4.2k".
+function fmtTok(n) {
+  return n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(n);
 }
 
 /// A rough token estimate for the thought summary (engments don't report
@@ -751,6 +763,7 @@ async function dispatch(t) {
         thinkingOpen: false, thinkingTouched: false,
         engine: t.engine, model: t.model, ts: Date.now(),
         timings: null, toolCalls: [],
+        finishReason: null, usage: null,
       };
       t.messages.push(reply);
       persistThreads();
@@ -766,6 +779,10 @@ async function dispatch(t) {
         engine: t.engine, model: t.model,
         messages: historyFor(t, reply, s),
         params: paramsFor(t, s),
+        // §4.6: ask the engine for a final `usage` chunk — context counts
+        // come from the engine, never estimated client-side. Engines that
+        // don't know the field ignore it; the stats line just stays quiet.
+        stream_options: { include_usage: true },
         ...(tools.length ? { tools } : {}),
       });
       let res = await fetch("/api/chat", {
@@ -787,7 +804,13 @@ async function dispatch(t) {
         reply.error = msg;
         break;
       }
-      await consumeSSE(res.body, reply);
+      const sawDone = await consumeSSE(res.body, reply);
+      // Stream integrity (§4.6): the reader ending cleanly proves nothing —
+      // an engine that dies mid-reply looks identical from the browser. The
+      // finish_reason / [DONE] witnesses are the only evidence a reply ran
+      // to completion; without them the message says so itself.
+      const note = truncationNote(reply, sawDone);
+      if (note && !reply.error) reply.error = note;
       if (!reply.toolCalls.length) break;
       // Execute each call through the resolver, then loop back.
       for (const call of reply.toolCalls) {
@@ -814,29 +837,40 @@ async function dispatch(t) {
 }
 
 async function consumeSSE(body, reply) {
+  // Returns true iff the stream ended with `data: [DONE]` — a clean end the
+  // engine itself announced. A reader that merely hits EOF proves nothing
+  // (that's exactly how a dead engine used to look).
   const reader = body.getReader();
   const dec = new TextDecoder();
   let buf = "";
+  let sawDone = false;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     buf += dec.decode(value, { stream: true });
     let idx;
     while ((idx = buf.indexOf("\n\n")) !== -1) {
-      handleSSEEvent(buf.slice(0, idx), reply);
+      if (handleSSEEvent(buf.slice(0, idx), reply)) sawDone = true;
       buf = buf.slice(idx + 2);
     }
   }
-  if (buf.trim()) handleSSEEvent(buf, reply);
+  if (buf.trim() && handleSSEEvent(buf, reply)) sawDone = true;
+  return sawDone;
 }
 
 /// Pure inspection — parse to look, never to rebuild (§6 discipline).
+/// Returns true if the event carried `[DONE]`.
 function handleSSEEvent(event, reply) {
+  let sawDone = false;
   for (const raw of event.split("\n")) {
     const line = raw.trim();
     if (!line.startsWith("data:")) continue;
     const payload = line.slice(5).trim();
-    if (!payload || payload === "[DONE]") continue;
+    if (!payload) continue;
+    if (payload === "[DONE]") {
+      sawDone = true;
+      continue;
+    }
     let chunk;
     try {
       chunk = JSON.parse(payload);
@@ -856,8 +890,11 @@ function handleSSEEvent(event, reply) {
       reply.content += delta.content;
     }
     if (chunk.timings) reply.timings = chunk.timings;
+    // §4.6: the usage chunk rides the same stream (empty choices).
+    if (chunk.usage) reply.usage = chunk.usage;
     // §4.10: incremental tool_calls — id+name first, argument fragments
     // by index, accumulated here (pure half, node-testable).
+    if (chunk.choices?.[0]?.finish_reason) reply.finishReason = chunk.choices[0].finish_reason;
     if (Array.isArray(delta.tool_calls)) {
       for (const tc of delta.tool_calls) {
         const idx = typeof tc.index === "number" ? tc.index : reply.toolCalls.length;
@@ -870,6 +907,29 @@ function handleSSEEvent(event, reply) {
     if (chunk.choices?.[0]?.finish_reason === "tool_calls") reply.toolCallFinish = true;
   }
   scheduleStreamRender();
+  return sawDone;
+}
+
+/// Stream integrity (§4.6): why did this reply stop? Pure — the webcheck
+/// feeds it canned replies. `sawDone` is consumeSSE's witness that the
+/// engine itself announced `[DONE]`.
+///
+/// - No `[DONE]` and something was generated → the connection died
+///   mid-reply (engine crash/restart, relay gone). The reader ending cleanly
+///   proves nothing; this is the "chat just stops" case made visible.
+/// - `finish_reason: "length"` → max_tokens ate the budget (a reasoning
+///   model can burn all of it on thinking). Say so, with the lever.
+/// - Everything else ("stop", "tool_calls", an abort that already carries
+///   reply.error) → nothing to say.
+function truncationNote(reply, sawDone) {
+  const produced = reply.content || reply.reasoning || reply.toolCalls?.length;
+  if (!sawDone && produced && !reply.error) {
+    return "stream ended early — the engine or the connection dropped mid-reply";
+  }
+  if (reply.finishReason === "length") {
+    return "stopped at max_tokens — raise max_tokens to let it continue";
+  }
+  return null;
 }
 
 function scheduleStreamRender() {
@@ -978,12 +1038,12 @@ function renderStream() {
   }
   if (errNode) errNode.textContent = `⚠ ${reply.error}`;
   let statsNode = streamNode.querySelector(".stats");
-  if (reply.timings && !statsNode) {
+  if ((reply.timings || reply.usage) && !statsNode) {
     statsNode = document.createElement("div");
     statsNode.className = "stats";
     streamNode.appendChild(statsNode);
   }
-  if (statsNode) statsNode.textContent = reply.timings ? statsLine(reply.timings) : "";
+  if (statsNode) statsNode.textContent = statsLine(reply);
 
   // ── scroll: follow only if pinned *before* this frame grew the body ──
   // The flag is set only when we actually scroll: set on every frame, it

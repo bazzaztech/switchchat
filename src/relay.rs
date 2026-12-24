@@ -112,7 +112,9 @@ fn chat_inner(cfg: &Config, out: &mut TcpStream, body: &[u8]) {
         }
     }
     // Tools (§4.10): pass through untouched — the browser drives the loop.
-    for key in ["tools", "tool_choice"] {
+    // `stream_options` (§4.6): the browser asks the engine for a final
+    // `usage` chunk; the relay ferries it like any other bytes.
+    for key in ["tools", "tool_choice", "stream_options"] {
         if let Some(v) = req.get(key) {
             up.insert(key.into(), v.clone());
         }
@@ -270,11 +272,33 @@ fn chat_inner(cfg: &Config, out: &mut TcpStream, body: &[u8]) {
     } else {
         Mode::Eof
     };
-    // Never swallow a pump error silently again — a dead stream with no
-    // log line is how the chunked-header bug hid in production.
-    if let Err(e) = pump(&mut reader, out, mode, &mut alive) {
-        eprintln!("switchchat: relay pump ({engine_name}): {e}");
+    // Never swallow a pump end silently again — a dead stream with no
+    // log line is how the chunked-header bug hid in production, and how an
+    // engine dying mid-reply used to leave zero trace. Clean ends (zero
+    // chunk, length done) stay quiet; the browser leaving is normal abort.
+    match pump(&mut reader, out, mode, &mut alive) {
+        Ok(PumpEnd::UpstreamEof) => {
+            eprintln!(
+                "switchchat: relay pump ({engine_name}): upstream closed mid-stream — reply truncated?"
+            );
+        }
+        Ok(_) => {}
+        Err(e) => eprintln!("switchchat: relay pump ({engine_name}): {e}"),
     }
+}
+
+/// Why the pump stopped. Only `UpstreamEof` is worth a log line: the engine
+/// hung up before a proper end-of-stream (zero chunk / `[DONE]`'s framing) —
+/// the browser sees a clean `done` and has to detect the truncation itself.
+#[derive(Debug, PartialEq)]
+enum PumpEnd {
+    /// Proper end: zero-size chunk, or the fixed length was delivered.
+    Clean,
+    /// The upstream socket EOF'd mid-stream — engine died, crashed, or
+    /// restarted under us. The reply is short; nothing else says so.
+    UpstreamEof,
+    /// The browser hung up (abort / tab closed). Normal.
+    DownstreamGone,
 }
 
 /// Ferry bytes upstream → downstream until end-of-stream, downstream death, or
@@ -284,7 +308,7 @@ fn pump(
     out: &mut TcpStream,
     mode: Mode,
     alive: &mut dyn FnMut() -> bool,
-) -> io::Result<()> {
+) -> io::Result<PumpEnd> {
     let mut buf = [0u8; 8192];
     // Chunked state: None = not chunking; Some(0) = expect a chunk-header line;
     // Some(n>0) = n payload bytes owed.
@@ -303,7 +327,7 @@ fn pump(
             let mut line: Vec<u8> = Vec::new();
             loop {
                 match reader.read_until(b'\n', &mut line) {
-                    Ok(0) => return Ok(()), // EOF mid-framing
+                    Ok(0) => return Ok(PumpEnd::UpstreamEof), // EOF mid-framing
                     Ok(_) => {
                         if line.ends_with(b"\n") {
                             break;
@@ -311,7 +335,7 @@ fn pump(
                     }
                     Err(e) if is_timeout(&e) => {
                         if !alive() {
-                            return Ok(());
+                            return Ok(PumpEnd::DownstreamGone);
                         }
                         // read_until keeps its partial data across ticks
                     }
@@ -327,7 +351,7 @@ fn pump(
                 io::Error::new(ErrorKind::InvalidData, format!("chunk size '{text}': {e}"))
             })?;
             if size == 0 {
-                return Ok(()); // done; ignore trailers
+                return Ok(PumpEnd::Clean); // done; ignore trailers
             }
             chunk = Some(size);
             continue;
@@ -342,11 +366,11 @@ fn pump(
             },
         };
         if want == 0 && matches!(mode, Mode::Length(_)) {
-            return Ok(());
+            return Ok(PumpEnd::Clean);
         }
         let take = want.min(buf.len());
         match reader.read(&mut buf[..take]) {
-            Ok(0) => return Ok(()), // EOF
+            Ok(0) => return Ok(PumpEnd::UpstreamEof), // EOF mid-stream
             Ok(n) => {
                 sent += n;
                 out.write_all(&buf[..n])?;
@@ -357,7 +381,7 @@ fn pump(
             }
             Err(e) if is_timeout(&e) => {
                 if !alive() {
-                    return Ok(());
+                    return Ok(PumpEnd::DownstreamGone);
                 }
             }
             Err(e) => return Err(e),

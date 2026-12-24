@@ -327,6 +327,26 @@ message (or a footer): **tok/s** (`predicted_per_second`), prompt-eval speed
 (`prompt_per_second`), cache hits (`cache_n`), and **draft acceptance**
 (`draft_n_accepted` / `draft_n`). No client-side computation — the engines report it.
 
+**Context usage.** The client sends `stream_options: {include_usage: true}` (the
+relay passes it through like any body key); engines that answer append a final
+`usage` chunk (empty `choices`) and the stats line grows `ctx <in>+<out>` tokens
+(`prompt_tokens` + `completion_tokens`). An engine that ignores the field simply
+stays quiet — the count is never estimated client-side.
+
+**Stream integrity.** A reply ends three ways and only one announces itself:
+`finish_reason: "stop"` (clean), `"length"` (max_tokens ate the budget — a
+reasoning model can spend all of it on thinking), or *nothing* — the engine or
+the relay dies mid-reply and the browser's reader merely ends. A clean `done`
+from `fetch` proves nothing; an engine crash looks identical. So the client
+witnesses: it keeps the last `finish_reason` and whether `data: [DONE]` ever
+arrived, and on finalize a reply that produced content **without** `[DONE]` is
+marked "stream ended early", one that ended `"length"` is marked "stopped at
+max_tokens". (A user abort throws `AbortError` past the check — a stop is a
+statement, not a mystery.) The relay tells the same story server-side: the pump
+returns *why* it ended, and an upstream EOF mid-frame — the one end that isn't
+clean, a length-done, or the browser leaving — earns a log line. The relay
+injects nothing; the missing `finish_reason` is the whole signal.
+
 ### 4.7 Sessions (localStorage)
 
 ```jsonc
@@ -583,6 +603,13 @@ POST /api/chat:
   relay adds latency to every token.
 - **No re-serialization.** Forward the original bytes; parse only to inspect, never
   to rebuild.
+- **Ends are witnessed, not silent.** The pump returns *why* it stopped: a clean
+  end (zero chunk / length delivered), the browser leaving (a normal abort), or
+  an **upstream EOF mid-frame** — the engine dying under a live reply. Only the
+  last earns a log line. The relay still injects nothing: bytes pass untouched,
+  and the *browser* detects the truncation from the missing `finish_reason`
+  (§4.6 stream integrity). `stream_options` rides the same passthrough as tools
+  — the browser asks the engine for the usage chunk.
 
 ### Abort, backpressure, timeouts
 

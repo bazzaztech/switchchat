@@ -347,6 +347,45 @@ async function main() {
   w.eval(`stickToBottom = false; programmaticScroll = false; __reply.content += "\\nfifth line"; renderStream();`);
   check("no programmaticScroll flag when not scrolling", w.eval("programmaticScroll") === false, String(w.eval("programmaticScroll")));
 
+  // 6. Stream integrity + usage (§4.6). The SSE half is pure inspection,
+  // so canned events go straight through: finish_reason and usage must be
+  // captured, the stats line must render `ctx`, and truncationNote must
+  // name both silent-stop cases (no [DONE] / max_tokens) and spare a clean
+  // reply. This is the regression check for "the chat just stops."
+  const sse = w.eval(`(() => {
+    const mk = (over) => Object.assign({
+      role: "assistant", content: "", reasoning: "", thinkingOpen: false,
+      thinkingTouched: false, engine: "E", model: "M", ts: 1, timings: null,
+      toolCalls: [], finishReason: null, usage: null,
+    }, over);
+    const ev = (o) => "data: " + JSON.stringify(o);
+    const r = mk({});
+    let sawDone = false;
+    sawDone ||= handleSSEEvent(ev({ choices: [{ index: 0, delta: { content: "hi" }, finish_reason: null }] }), r);
+    sawDone ||= handleSSEEvent(ev({ choices: [], usage: { prompt_tokens: 4213, completion_tokens: 318 } }), r);
+    sawDone ||= handleSSEEvent(ev({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }), r);
+    sawDone ||= handleSSEEvent("data: [DONE]", r);
+    const clean = {
+      content: r.content, finish: r.finishReason,
+      usage: r.usage && r.usage.prompt_tokens,
+      stats: statsLine(r),
+      note: truncationNote(r, sawDone),
+    };
+    const cut = mk({ content: "half a thought" });
+    const early = truncationNote(cut, false);
+    const capped = truncationNote(mk({ content: "x", finishReason: "length" }), true);
+    const aborted = truncationNote(mk({ content: "", error: "x" }), false);
+    return { clean, early, capped, aborted };
+  })()`);
+  check("SSE capture: content", sse.clean.content === "hi", sse.clean.content);
+  check("SSE capture: finish_reason", sse.clean.finish === "stop", String(sse.clean.finish));
+  check("SSE capture: usage chunk", sse.clean.usage === 4213, String(sse.clean.usage));
+  check("stats line shows ctx in+out", /ctx 4\.2k\+318/.test(sse.clean.stats), sse.clean.stats);
+  check("clean reply gets no note", sse.clean.note === null, String(sse.clean.note));
+  check("cut stream is named", /ended early/.test(sse.early || ""), String(sse.early));
+  check("max_tokens stop is named", /max_tokens/.test(sse.capped || ""), String(sse.capped));
+  check("empty/error reply gets no note", sse.aborted === null, String(sse.aborted));
+
   // Report.
   let failed = 0;
   for (const c of checks) {

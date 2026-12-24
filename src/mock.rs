@@ -50,6 +50,13 @@ pub struct MockConfig {
     /// `GET /tools` payload (llama.cpp shape: `[{tool, definition, …}]`).
     /// `None` → 404, like a plane-less engine (Splash).
     pub tools: Option<Value>,
+    /// A final `usage` chunk (OpenAI shape: empty `choices`, `usage` object),
+    /// appended before `[DONE]`. `None` → the engine doesn't report usage.
+    pub usage: Option<Value>,
+    /// Die mid-stream: send the head + deltas, then close with **no
+    /// terminator** — no final chunk, no `[DONE]`. The engine-crash shape
+    /// the frontend must detect (stream ended without finish_reason).
+    pub cut_mid_stream: bool,
 }
 
 /// A running mock engine on an ephemeral port. Shuts down on drop.
@@ -277,6 +284,23 @@ fn respond_chat(stream: &mut TcpStream, cfg: &MockConfig) {
         let _ = stream.flush();
     }
 
+    if cfg.cut_mid_stream {
+        return; // the engine died — no final chunk, no [DONE]
+    }
+
+    if let Some(usage) = &cfg.usage {
+        let chunk = json!({
+            "id": "chatcmpl-mock",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": "mock",
+            "choices": [],
+            "usage": usage
+        });
+        let _ = stream.write_all(format!("data: {chunk}\n\n").as_bytes());
+        let _ = stream.flush();
+    }
+
     let _ = stream.write_all(b"data: [DONE]\n\n");
     let _ = stream.flush();
 }
@@ -311,6 +335,17 @@ fn respond_chat_chunked(stream: &mut TcpStream, cfg: &MockConfig) {
             "model": "mock",
             "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }],
             "timings": timings
+        });
+        frame(&format!("data: {chunk}\n\n"), &mut out);
+    }
+    if let Some(usage) = &cfg.usage {
+        let chunk = json!({
+            "id": "chatcmpl-mock",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": "mock",
+            "choices": [],
+            "usage": usage
         });
         frame(&format!("data: {chunk}\n\n"), &mut out);
     }

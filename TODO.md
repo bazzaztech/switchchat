@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `4.4 · packaging & release` (tools 4.6/4.7 and the web polish 4.8 done; 4.4's Makefile/dist/install.sh shipped, GitHub Actions on `v*` tags still open)
+**▶ Next up:** `4.4 · packaging & release` (tools 4.6/4.7, the web polish 4.8, and stream integrity 4.9 done; 4.4's Makefile/dist/install.sh shipped, GitHub Actions on `v*` tags still open)
 
 ---
 
@@ -149,6 +149,12 @@
   - **Done when:** a thread's override survives reload and rides every send; export → import round-trips; shortcuts work; narrow viewport gets the overlay sidebar.
   - **deps:** 3.5, 3.3
   - **✓** — per-thread `settings` on the thread (null ⇒ global; `historyFor`/`paramsFor` read thread-first); export/import in the sidebar foot; keydown handler; `@media (max-width: 720px)` overlay sidebar; `renderSidebar` filter. webcheck green.
+
+- [x] **4.9 · stream integrity + context usage**
+  - **Do:** the chat "just stops" with no error — an engine dying mid-reply (or max_tokens) is indistinguishable from a finished one. The client witnesses: track the last `finish_reason` and whether `[DONE]` arrived; a reply that produced content without them gets marked ("stream ended early" / "stopped at max_tokens"). Send `stream_options: {include_usage: true}` and render the engine's `usage` chunk as `ctx <in>+<out>` in the stats line. Relay side: `stream_options` passthrough; the pump reports *why* it ended and logs the one non-clean end (upstream EOF mid-frame).
+  - **Done when:** a cut stream and a max_tokens stop each say why on the message; the usage chunk renders when the engine sends one; 2 new relay tests (usage passthrough, engine dies mid-stream) + 8 webcheck checks; red-first against the old app.js.
+  - **deps:** 2.3, 3.3
+  - **✓ 2026-06-12** — `handleSSEEvent` captures `finishReason` + `usage` and returns the `[DONE]` witness; `consumeSSE` returns sawDone; `truncationNote(reply, sawDone)` (pure, webcheck-fed) names both silent stops; `statsLine(m)` grew `ctx 4.2k+318` from `usage`. Relay: `PumpEnd` enum — `UpstreamEof` is the only end that logs. Mock: `usage` + `cut_mid_stream` knobs. 61 tests, webcheck 53/53 (red-first: old app.js crashes the new checks).
 
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; GitHub Actions on `v*` tags (later).

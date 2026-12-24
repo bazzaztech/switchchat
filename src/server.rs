@@ -753,6 +753,65 @@ mod tests {
         assert!(relays_drain());
     }
 
+    /// The usage chunk (§4.6): the engine reports token usage in a final
+    /// chunk with empty `choices`; the relay ferries it like any bytes.
+    #[test]
+    fn chat_relays_the_usage_chunk() {
+        let mock = MockEngine::start(MockConfig {
+            models: vec![serde_json::json!({"id": "mock-model"})],
+            deltas: vec![serde_json::json!({"content": "hello"})],
+            usage: Some(serde_json::json!({
+                "prompt_tokens": 120,
+                "completion_tokens": 5,
+                "total_tokens": 125
+            })),
+            ..Default::default()
+        });
+        let (cfg, _dir) = test_config(Some(&mock));
+        let server = start(cfg, TcpListener::bind("127.0.0.1:0").unwrap());
+
+        let mut stream = post_chat(server.port(), &chat_body("MOCK"));
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap();
+
+        let (_head, body) = raw.split_once("\r\n\r\n").unwrap();
+        assert!(body.contains("prompt_tokens"), "body: {body}");
+        let u = body.find("prompt_tokens").unwrap();
+        let d = body.find("data: [DONE]").unwrap();
+        assert!(u < d, "usage chunk must precede [DONE]");
+        assert!(relays_drain());
+    }
+
+    /// The engine dies mid-reply: head + deltas, then the socket closes with
+    /// no terminator — no final chunk, no `[DONE]`. The relay ferries what
+    /// arrived and leaves (the pump saw an EOF mid-frame — the one end that
+    /// earns a log line). From the browser's side the reader simply ends:
+    /// the only signal is the *missing* finish_reason, which is why the
+    /// frontend tracks it (§4.6 stream integrity).
+    #[test]
+    fn chat_survives_an_engine_that_dies_mid_stream() {
+        let mock = MockEngine::start(MockConfig {
+            models: vec![serde_json::json!({"id": "mock-model"})],
+            deltas: vec![
+                serde_json::json!({"content": "half "}),
+                serde_json::json!({"content": "a thought"}),
+            ],
+            cut_mid_stream: true,
+            ..Default::default()
+        });
+        let (cfg, _dir) = test_config(Some(&mock));
+        let server = start(cfg, TcpListener::bind("127.0.0.1:0").unwrap());
+
+        let mut stream = post_chat(server.port(), &chat_body("MOCK"));
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).unwrap(); // clean EOF — that's the bug
+
+        let (_head, body) = raw.split_once("\r\n\r\n").unwrap();
+        assert!(body.contains("half ") && body.contains("a thought"), "body: {body}");
+        assert!(!body.contains("[DONE]"), "the cut stream must not end in [DONE]");
+        assert!(relays_drain(), "relay never noticed the dead engine");
+    }
+
     #[test]
     fn chat_rejects_bad_requests() {
         let (cfg, _dir) = test_config(None);
