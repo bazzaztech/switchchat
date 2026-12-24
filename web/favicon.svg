@@ -1,20 +1,18 @@
-<!-- switchchat favicon: an S in two parallel colours that swap halfway
-     down: accent on the left, green on the right above the midline;
-     green left, accent right below it. The switch, in one glyph.
+<!-- switchchat favicon: an S drawn as two parallel strokes, one accent
+     and one green, running the length of the S. Halfway down they swap
+     colours: accent left / green right above the midline, green left /
+     accent right below it. The switch, in one glyph.
      Colours are the webui palette (accent / green on the dark tile). -->
 <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
   <rect x="1" y="1" width="30" height="30" rx="7" fill="#1e2128" stroke="#2e333e"/>
   <defs>
-    <clipPath id="tl"><rect x="0" y="0" width="16" height="16"/></clipPath>
-    <clipPath id="tr"><rect x="16" y="0" width="16" height="16"/></clipPath>
-    <clipPath id="bl"><rect x="0" y="16" width="16" height="16"/></clipPath>
-    <clipPath id="br"><rect x="16" y="16" width="16" height="16"/></clipPath>
+    <clipPath id="top"><rect x="0" y="0" width="32" height="16"/></clipPath>
+    <clipPath id="bot"><rect x="0" y="16" width="32" height="16"/></clipPath>
+    <path id="s-left" d="M 21 9.5 C 21 7 19.5 5.8 16.5 5.8 C 13.5 5.8 11 7.3 11 10.5 C 11 13.5 13 14.6 16 15.8 C 19 17 21 18.2 21 21 C 21 24 19.5 26.2 16.5 26.2 C 13.5 26.2 11 24.7 11 22.5" transform="translate(-3.2 0)"/>
+    <path id="s-right" d="M 21 9.5 C 21 7 19.5 5.8 16.5 5.8 C 13.5 5.8 11 7.3 11 10.5 C 11 13.5 13 14.6 16 15.8 C 19 17 21 18.2 21 21 C 21 24 19.5 26.2 16.5 26.2 C 13.5 26.2 11 24.7 11 22.5" transform="translate(3.2 0)"/>
   </defs>
-  <g font-family="'Arial Black', 'Helvetica Neue', Arial, sans-serif"
-     font-size="24" font-weight="900" text-anchor="middle">
-    <text x="16" y="23.5" fill="#7aa2f7" clip-path="url(#tl)">S</text>
-    <text x="16" y="23.5" fill="#9ece6a" clip-path="url(#tr)">S</text>
-    <text x="16" y="23.5" fill="#9ece6a" clip-path="url(#bl)">S</text>
-    <text x="16" y="23.5" fill="#7aa2f7" clip-path="url(#br)">S</text>
-  </g>
+  <use href="#s-left" fill="none" stroke="#7aa2f7" stroke-width="3.4" stroke-linecap="round" clip-path="url(#top)"/>
+  <use href="#s-right" fill="none" stroke="#9ece6a" stroke-width="3.4" stroke-linecap="round" clip-path="url(#top)"/>
+  <use href="#s-left" fill="none" stroke="#9ece6a" stroke-width="3.4" stroke-linecap="round" clip-path="url(#bot)"/>
+  <use href="#s-right" fill="none" stroke="#7aa2f7" stroke-width="3.4" stroke-linecap="round" clip-path="url(#bot)"/>
 </svg>
