@@ -219,7 +219,7 @@ async function main() {
 
   // 5b. Message actions: copy/edit/delete/regen, no "you" label, wider
   // column. Seed one exchange; check the rendered matrix, the pure edit
-  // form (open + cancel — no dispatch), and the delete-pair splice.
+  // form (open + cancel — no dispatch), and the turn-scoped delete.
   w.eval(`(function () {
     const t = state.threads[0];
     t.messages.push(
@@ -263,7 +263,7 @@ async function main() {
     copyBtn.innerHTML !== copyBefore && copyBtn.innerHTML.includes("M20 6"),
   );
 
-  // 5c. Code-block chrome + the paste chip + the delete-pair splice.
+  // 5c. Code-block chrome + the paste chip + the turn-scoped delete.
   // (The seed pushes from this side — an eval'd template literal would
   // eat the content's newlines before the inner string ever sees them.)
   const codeThread = w.eval("state.threads[0]");
@@ -310,12 +310,54 @@ async function main() {
   d.getElementById("input").value = "";
   w.eval("updatePasteChip()");
   check("chip clears below threshold", d.getElementById("paste-chip") === null);
-  // Delete: the user message and its reply go; the code message stays.
+  // Delete: turn-scoped — the user message heads the turn, so the whole
+  // turn goes (the code message rides with it). Nothing is orphaned.
   w.eval(`msgAction(state.threads[0].messages[0], 0, "delete")`);
   check(
-    "delete removes the user message and its reply",
-    d.querySelectorAll(".msg").length === 1,
+    "user delete clears the whole turn",
+    d.querySelectorAll(".msg").length === 0,
     String(d.querySelectorAll(".msg").length),
+  );
+  // Turn-scoped delete with a tool round: one answer is user + a1(tool_calls)
+  // + tool + a2. Deleting a2 takes the whole answer group (no orphaned
+  // chips left); deleting the question takes the whole turn. The old
+  // pair-splice left the tool results and the final answer behind.
+  w.eval(`(() => {
+    const t = state.threads[0];
+    const asst = (content, toolCalls) => ({
+      role: "assistant", content, reasoning: "", thinkingOpen: false,
+      thinkingTouched: false, engine: "E", model: "M", ts: 1, timings: null,
+      toolCalls: toolCalls || [],
+      finishReason: toolCalls ? "tool_calls" : "stop", usage: null,
+    });
+    t.messages.push(
+      { role: "user", content: "q", ts: 1 },
+      asst("", [{ id: "c1", name: "fetch", arguments: "{}" }]),
+      { role: "tool", tool_call_id: "c1", name: "fetch", content: "result", ts: 2 },
+      asst("answer"),
+    );
+    render();
+  })()`);
+  const turnBefore = w.eval("state.threads[0].messages.length");
+  check("tool round renders as one turn", w.eval("document.querySelectorAll('.msg').length") === 3, String(w.eval("document.querySelectorAll('.msg').length")));
+  w.eval(`(() => { const ms = state.threads[0].messages; msgAction(ms[ms.length-1], ms.length-1, "delete"); })()`);
+  const afterAsst = w.eval("state.threads[0].messages.length");
+  check(
+    "assistant delete takes the whole answer group",
+    afterAsst === turnBefore - 3,
+    `${turnBefore} → ${afterAsst}`,
+  );
+  check(
+    "no orphaned tool chip survives",
+    w.eval("document.querySelectorAll('.tool-chip').length") === 0,
+    String(w.eval("document.querySelectorAll('.tool-chip').length")),
+  );
+  w.eval(`(() => { const ms = state.threads[0].messages; msgAction(ms[ms.length-1], ms.length-1, "delete"); })()`);
+  const afterUser = w.eval("state.threads[0].messages.length");
+  check(
+    "user delete takes the whole tool turn",
+    afterUser === turnBefore - 4,
+    `${turnBefore} → ${afterUser}`,
   );
 
   // 5d. Streaming scroll — pinned follow, scrolled-up hold, body anchor.

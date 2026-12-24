@@ -397,8 +397,9 @@ function renderMessage(m, isLast, i) {
 
 // ── per-message actions ─────────────────────────────────────────────────
 //
-// copy (all) · edit (user — re-rolls from there) · delete (all; a user
-// delete takes its reply with it) · regenerate (last assistant). Icon
+// copy (all) · edit (user — re-rolls from there) · delete (turn-scoped: a
+// user delete takes the whole turn, an assistant delete takes the answer
+// group back to its question) · regenerate (last assistant). Icon
 // buttons with tooltips, dimmed until hover — the llama.cpp webui's
 // message-action vocabulary: lucide stroke icons, currentColor.
 
@@ -452,14 +453,19 @@ function msgAction(m, i, act, btn) {
   }
 
   if (act === "delete") {
-    // A user message deletes with its reply; an assistant message goes alone.
-    const pair =
-      m.role === "user" &&
-      t.messages[i + 1] &&
-      t.messages[i + 1].role === "assistant"
-        ? 2
-        : 1;
-    t.messages.splice(i, pair);
+    // Turn-scoped delete: a turn is the user message and the whole answer
+    // after it — tool rounds included, because a tool result is part of the
+    // answer, never a standalone fragment. User → the whole turn (up to the
+    // next user). Assistant → the answer group (back to the question).
+    // The old pair-splice left orphaned tool chips and answers behind.
+    let start = i;
+    let end = i;
+    if (m.role === "user") {
+      while (end + 1 < t.messages.length && t.messages[end + 1].role !== "user") end++;
+    } else {
+      while (start > 0 && t.messages[start - 1].role !== "user") start--;
+    }
+    t.messages.splice(start, end - start + 1);
     persistThreads();
     render();
     return;
@@ -575,7 +581,7 @@ function msgHTML(m, isUser, opts) {
     let acts = `<div class="msg-actions">`;
     acts += act("copy", "Copy");
     if (isUser) acts += act("edit", "Edit & resend");
-    acts += act("delete", "Delete");
+    acts += act("delete", isUser ? "Delete message & replies" : "Delete reply");
     if (!isUser && opts.last) acts += act("regen", "Regenerate");
     acts += `</div>`;
     parts.push(acts);

@@ -156,6 +156,12 @@
   - **deps:** 2.3, 3.3
   - **✓ 2026-06-12** — `handleSSEEvent` captures `finishReason` + `usage` and returns the `[DONE]` witness; `consumeSSE` returns sawDone; `truncationNote(reply, sawDone)` (pure, webcheck-fed) names both silent stops; `statsLine(m)` grew `ctx 4.2k+318` from `usage`. Relay: `PumpEnd` enum — `UpstreamEof` is the only end that logs. Mock: `usage` + `cut_mid_stream` knobs. 61 tests, webcheck 53/53 (red-first: old app.js crashes the new checks).
 
+- [x] **4.10 · turn-scoped delete**
+  - **Do:** delete saw one message object, but a turn is several (user + a1(tool_calls) + tool… + a2): the pair-splice left orphaned tool chips and answers behind, and there was no clean "delete this message" — it was fragmented. User delete → the whole turn (up to the next user); assistant delete → the answer group (back to the question). Tooltips say which.
+  - **Done when:** a tool round deletes as one unit from either end; webcheck covers both directions; red-first (the old splice fails the new checks).
+  - **deps:** 4.9
+  - **✓ 2026-06-12** — `msgAction` delete walks turn boundaries instead of splicing a pair. webcheck 57/57; red-first confirmed: old app.js went 5→4 with an orphaned chip where the new code goes 5→2. design.md §4.8 carries the semantics.
+
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds.

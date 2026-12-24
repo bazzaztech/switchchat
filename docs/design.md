@@ -383,6 +383,12 @@ Sidebar: list / new / rename / delete. The active engine+model is stored per thr
   Splash registry picks need the gate anyway. Explicit control beats magic.)
 - **Stop** — abort the fetch; the relay's downstream write fails (broken pipe) and
   the upstream read stops (§6).
+- **Delete** — turn-scoped: a turn is the user message and the whole answer after
+  it, tool rounds included (a tool result is part of the answer, never a
+  standalone fragment). A user delete takes the whole turn; an assistant delete
+  takes the answer group back to its question. (The original pair-splice left
+  orphaned tool chips and final answers behind — one turn, three message
+  objects, and delete only ever saw one of them.)
 - **Regenerate** — re-send the last user message (drops the last assistant reply).
 - **Edit-last** — (nice-to-have) edit the last user message and resend.
 
