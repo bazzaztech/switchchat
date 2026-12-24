@@ -359,6 +359,32 @@ async function main() {
     afterUser === turnBefore - 4,
     `${turnBefore} → ${afterUser}`,
   );
+  // Stop mid-thought: the reply has reasoning and an empty body (an abort
+  // throws past the truncation note). The action row belongs to the
+  // *message*, not to a fragment — a thought-only reply still gets the full
+  // row, and copy hands back the whole response, not an empty string.
+  w.eval(`(() => {
+    const t = state.threads[0];
+    t.messages.push(
+      { role: "user", content: "deep question", ts: 1 },
+      { role: "assistant", content: "", reasoning: "hmm, let me think…", thinkingOpen: false, thinkingTouched: false, engine: "E", model: "M", ts: 2, timings: null, toolCalls: [], finishReason: null, usage: null },
+    );
+    render();
+  })()`);
+  const thinkMsg = d.querySelector(".msg-assistant");
+  check(
+    "stopped-mid-thought gets the full action row",
+    !!thinkMsg && acts(thinkMsg) === "copy,delete,regen",
+    thinkMsg ? acts(thinkMsg) || "(no actions)" : "(no message)",
+  );
+  const full = w.eval(
+    `typeof fullResponse === "function" ? fullResponse({ reasoning: "a", content: "b" }) : null`,
+  );
+  check("copy takes thought + answer as one text", full === "a\n\nb", String(full));
+  const fullThink = w.eval(
+    `typeof fullResponse === "function" ? fullResponse(state.threads[0].messages[1]) : null`,
+  );
+  check("thought-only reply copies its thought", fullThink === "hmm, let me think…", String(fullThink));
 
   // 5d. Streaming scroll — pinned follow, scrolled-up hold, body anchor.
   // jsdom has no layout, so scroll metrics are defined on #messages; the

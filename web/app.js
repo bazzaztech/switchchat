@@ -397,11 +397,17 @@ function renderMessage(m, isLast, i) {
 
 // ── per-message actions ─────────────────────────────────────────────────
 //
-// copy (all) · edit (user — re-rolls from there) · delete (turn-scoped: a
-// user delete takes the whole turn, an assistant delete takes the answer
-// group back to its question) · regenerate (last assistant). Icon
-// buttons with tooltips, dimmed until hover — the llama.cpp webui's
-// message-action vocabulary: lucide stroke icons, currentColor.
+// copy (the full response — thought + answer, as one text) · edit (user —
+// re-rolls from there) · delete (turn-scoped: a user delete takes the whole
+// turn, an assistant delete takes the answer group back to its question) ·
+// regenerate (last assistant). Icon buttons with tooltips, dimmed until
+// hover — the llama.cpp webui's message-action vocabulary: lucide stroke
+// icons, currentColor.
+//
+// The row belongs to the **message**, never to a fragment of it: a reply is
+// thought + answer as one object, so it gets one action row — including a
+// reply stopped mid-thought, whose content is empty but whose reasoning is
+// not (the old `content || error` gate left it action-less).
 
 const ICONS = {
   copy: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
@@ -439,7 +445,7 @@ function msgAction(m, i, act, btn) {
   if (!t) return;
 
   if (act === "copy") {
-    copyText(m.content);
+    copyText(fullResponse(m));
     btn.innerHTML = ICONS.check; // the flash IS the feedback — no toast
     setTimeout(() => (btn.innerHTML = ICONS.copy), 1200);
     return;
@@ -575,7 +581,7 @@ function msgHTML(m, isUser, opts) {
     if (stats) parts.push(`<div class="stats">${esc(stats)}</div>`);
   }
 
-  if (opts.static && (m.content || m.error)) {
+  if (opts.static && (m.content || m.error || m.reasoning)) {
     const act = (name, title) =>
       `<button class="msg-act" data-act="${name}" title="${title}">${ICONS[name]}</button>`;
     let acts = `<div class="msg-actions">`;
@@ -610,6 +616,16 @@ function statsLine(m) {
 /// Token counts for the stats line: 4213 → "4.2k".
 function fmtTok(n) {
   return n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(n);
+}
+
+/// The full response as one text — the thought and the answer. Copy is for
+/// the *message*, not for whatever fragment is visible: a reply stopped
+/// mid-thought has reasoning and an empty body, and copy must not hand back
+/// an empty string. Thought first, blank line, answer.
+function fullResponse(m) {
+  return [m.reasoning, m.content]
+    .filter((s) => s && s.trim())
+    .join("\n\n");
 }
 
 /// A rough token estimate for the thought summary (engments don't report

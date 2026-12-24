@@ -389,6 +389,12 @@ Sidebar: list / new / rename / delete. The active engine+model is stored per thr
   takes the answer group back to its question. (The original pair-splice left
   orphaned tool chips and final answers behind — one turn, three message
   objects, and delete only ever saw one of them.)
+- **Actions** — one row per *message*, never per fragment: copy · edit (user) ·
+  delete · regenerate (last). Copy hands back the **full response** — thought
+  and answer as one text — because the row belongs to the message, not to
+  whatever fragment is visible. A reply stopped mid-thought (body empty,
+  reasoning not) gets the full row too; the old `content || error` gate left it
+  action-less, and copy returned an empty string.
 - **Regenerate** — re-send the last user message (drops the last assistant reply).
 - **Edit-last** — (nice-to-have) edit the last user message and resend.
 

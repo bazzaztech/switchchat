@@ -160,7 +160,7 @@
   - **Do:** delete saw one message object, but a turn is several (user + a1(tool_calls) + tool… + a2): the pair-splice left orphaned tool chips and answers behind, and there was no clean "delete this message" — it was fragmented. User delete → the whole turn (up to the next user); assistant delete → the answer group (back to the question). Tooltips say which.
   - **Done when:** a tool round deletes as one unit from either end; webcheck covers both directions; red-first (the old splice fails the new checks).
   - **deps:** 4.9
-  - **✓ 2026-06-12** — `msgAction` delete walks turn boundaries instead of splicing a pair. webcheck 57/57; red-first confirmed: old app.js went 5→4 with an orphaned chip where the new code goes 5→2. design.md §4.8 carries the semantics.
+  - **✓ 2026-06-12** — `msgAction` delete walks turn boundaries instead of splicing a pair. webcheck 57/57; red-first confirmed: old app.js went 5→4 with an orphaned chip where the new code goes 5→2. design.md §4.8 carries the semantics. *Follow-up (owner: stop mid-thought left no delete):* the action row belongs to the message, not a fragment — the gate grew `m.reasoning` (a thought-only reply gets the full row), and copy hands back `fullResponse(m)` (thought + answer as one text, never an empty string). webcheck 60/60, red-first on all three new checks.
 
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; GitHub Actions on `v*` tags (later).
