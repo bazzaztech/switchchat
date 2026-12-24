@@ -11,7 +11,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `4.4 · packaging & release` (tools 4.6/4.7, the web polish 4.8, stream integrity 4.9, turn-scoped delete 4.10, inline dialogs 4.11 done; 4.4's Makefile/dist/install.sh shipped, GitHub Actions on `v*` tags still open)
+**▶ Next up:** `4.4 · packaging & release` (tools 4.6/4.7, the web polish 4.8, stream integrity 4.9, turn-scoped delete 4.10, inline dialogs 4.11, composer growth 4.12 done; 4.4's Makefile/dist/install.sh shipped, GitHub Actions on `v*` tags still open)
 
 ---
 
@@ -161,6 +161,18 @@
   - **Done when:** a tool round deletes as one unit from either end; webcheck covers both directions; red-first (the old splice fails the new checks).
   - **deps:** 4.9
   - **✓ 2026-06-12** — `msgAction` delete walks turn boundaries instead of splicing a pair. webcheck 57/57; red-first confirmed: old app.js went 5→4 with an orphaned chip where the new code goes 5→2. design.md §4.8 carries the semantics. *Follow-up (owner: stop mid-thought left no delete):* the action row belongs to the message, not a fragment — the gate grew `m.reasoning` (a thought-only reply gets the full row), and copy hands back `fullResponse(m)` (thought + answer as one text, never an empty string). webcheck 60/60, red-first on all three new checks.
+
+- [x] **4.11 · inline dialogs — no native popups**
+  - **Do:** `prompt()`/`confirm()` at four sites (rename, delete, both 401 token asks) — native widgets render per-OS, confuse kiosk browsers, and webcheck can only stub them (invisible). One dialog overlay (the gate's card vocabulary): `askConfirm` / `askText` / `askToken`, Esc + backdrop cancel, Enter submits. Rule lands in AGENTS.md; the webcheck stubs become traps — the run fails if a native popup ever fires.
+  - **Done when:** zero `prompt(`/`confirm(`/`alert(` call sites; the dialog round-trips rename / delete-cancel / token-cancel in webcheck; the popup trap stays empty; red-first.
+  - **deps:** —
+  - **✓ 2026-06-12** — `openDialog`/`settleDialog` + the three asks; Esc chains dialog → drawer → stream. webcheck 71/71; red-first: 11 failures against the old binary, the trap catching it live (`prompt,confirm`). AGENTS.md + design.md §4.9 carry the rule. *(Ledger note: this item missed its own commit — the atomic TODO edit failed on the Next-up anchor and only the anchor fix was re-applied.)*
+
+- [x] **4.12 · the composer grows with a fresh paste**
+  - **Do:** multi-line pastes landed as *one line*: over 600 chars the paste handler force-collapsed the box behind the chip (llama.cpp's pasteLongTextToFileLen behavior). Typing already grew the box (verified with a jsdom layout-mock probe: 1→3 lines, 31→69px) — the paste path was the whole bug. New rule: the box grows with what you paste (same 40vh cap as typing); the chip is the **control** (count + collapse/expand), not a curtain; a fresh paste re-expands even over a manual collapse.
+  - **Done when:** a fresh long paste lands expanded and growing; the chip still counts and collapses on click; webcheck dispatches a real paste event (window.clipboardData fallback — jsdom lacks ClipboardEvent); red-first.
+  - **deps:** 4.8
+  - **✓ 2026-06-12** — one-line behavior flip in the paste handler (`pasteCollapsed = true` → `false`); everything else already handled the expanded state. webcheck 75/75; red-first: exactly the re-expand check failed against the old binary.
 
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; GitHub Actions on `v*` tags (later).

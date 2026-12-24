@@ -326,6 +326,40 @@ async function main() {
   d.getElementById("input").value = "";
   w.eval("updatePasteChip()");
   check("chip clears below threshold", d.getElementById("paste-chip") === null);
+  // The box grows with a fresh paste (owner: multi-line pastes landed as
+  // one line — the chip collapsed on paste automatically). jsdom has no
+  // layout: scrollHeight is mocked as lines × 19px, and the paste is a real
+  // event through the window.clipboardData fallback (jsdom lacks a
+  // ClipboardEvent constructor). A manual collapse first, then a fresh
+  // paste over it — the paste must win and re-expand.
+  const $inp = d.getElementById("input");
+  Object.defineProperty($inp, "scrollHeight", {
+    configurable: true,
+    get() {
+      return this.value.split("\n").length * 19 + 12;
+    },
+  });
+  const pasted10 = Array(10).fill("z".repeat(70)).join("\n"); // 709 chars, 10 lines
+  w.eval(
+    `pasteCollapsed = true; document.getElementById("input").value = ${JSON.stringify(pasted10)}; updatePasteChip()`,
+  );
+  check("manual collapse still collapses", $inp.classList.contains("pasted"));
+  w.clipboardData = { getData: () => pasted10 };
+  $inp.dispatchEvent(new w.Event("paste", { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80)); // the handler's rAF
+  check("a fresh paste re-expands the box", !$inp.classList.contains("pasted"));
+  check(
+    "the box grows with the paste",
+    parseInt($inp.style.height, 10) > 34,
+    $inp.style.height,
+  );
+  check(
+    "chip counts the paste",
+    (d.getElementById("paste-chip")?.textContent || "").includes("709"),
+    d.getElementById("paste-chip")?.textContent || "(none)",
+  );
+  d.getElementById("input").value = "";
+  w.eval("updatePasteChip()");
   // Delete: turn-scoped — the user message heads the turn, so the whole
   // turn goes (the code message rides with it). Nothing is orphaned.
   w.eval(`msgAction(state.threads[0].messages[0], 0, "delete")`);

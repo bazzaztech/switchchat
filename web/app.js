@@ -1118,11 +1118,15 @@ function autosize() {
 
 // ── the paste chip ───────────────────────────────────────────────────────
 //
-// Paste more than a threshold and the composer stops flooding: the text
-// stays whole (the send path never changes — this is display-only) but the
-// input collapses to one line behind a chip that counts the characters and
-// toggles expand/collapse. llama.cpp's pasteLongTextToFileLen, minus the
-// attachment plumbing we don't have.
+// The box grows with what you paste — same rule as typing, same 40vh cap —
+// because the intuitive default is to *see* the text you just pasted. Past
+// the threshold and the chip appears above the composer, counting the
+// characters and offering collapse/expand: the chip is the **control**, not
+// a curtain. Collapse is the owner's click, not the app's guess (llama.cpp's
+// pasteLongTextToFileLen collapsed on paste automatically; the owner called
+// it — a multi-line paste landed as one line). A fresh paste re-expands,
+// even over a manual collapse: new text means "show me this". The send path
+// never changes — all of this is display-only.
 
 const PASTE_COLLAPSE_LEN = 600;
 let pasteCollapsed = false;
@@ -1162,7 +1166,7 @@ $input.addEventListener("paste", (e) => {
   const cd = e.clipboardData || window.clipboardData;
   const text = cd ? cd.getData("text") : "";
   if (text.length > PASTE_COLLAPSE_LEN) {
-    pasteCollapsed = true;
+    pasteCollapsed = false; // a fresh paste re-expands; the chip stays as the control
     requestAnimationFrame(updatePasteChip); // after the paste lands
   }
 });
