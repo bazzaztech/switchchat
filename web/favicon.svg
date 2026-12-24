@@ -1,0 +1,20 @@
+<!-- switchchat favicon: an S in two parallel colours that swap halfway
+     down: accent on the left, green on the right above the midline;
+     green left, accent right below it. The switch, in one glyph.
+     Colours are the webui palette (accent / green on the dark tile). -->
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <rect x="1" y="1" width="30" height="30" rx="7" fill="#1e2128" stroke="#2e333e"/>
+  <defs>
+    <clipPath id="tl"><rect x="0" y="0" width="16" height="16"/></clipPath>
+    <clipPath id="tr"><rect x="16" y="0" width="16" height="16"/></clipPath>
+    <clipPath id="bl"><rect x="0" y="16" width="16" height="16"/></clipPath>
+    <clipPath id="br"><rect x="16" y="16" width="16" height="16"/></clipPath>
+  </defs>
+  <g font-family="'Arial Black', 'Helvetica Neue', Arial, sans-serif"
+     font-size="24" font-weight="900" text-anchor="middle">
+    <text x="16" y="23.5" fill="#7aa2f7" clip-path="url(#tl)">S</text>
+    <text x="16" y="23.5" fill="#9ece6a" clip-path="url(#tr)">S</text>
+    <text x="16" y="23.5" fill="#9ece6a" clip-path="url(#bl)">S</text>
+    <text x="16" y="23.5" fill="#7aa2f7" clip-path="url(#br)">S</text>
+  </g>
+</svg>

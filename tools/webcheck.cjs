@@ -206,6 +206,16 @@ async function main() {
   check("session renders in the sidebar", d.querySelectorAll(".session").length === 1);
   check("composer present", d.getElementById("input") !== null);
   check("picker button present", d.querySelector(".picker-btn") !== null);
+  check(
+    "favicon link present",
+    !!d.querySelector('link[rel="icon"][href$="favicon.svg"]'),
+  );
+  const favRes = await w.fetch("/favicon.svg");
+  check(
+    "favicon served as svg",
+    favRes.ok && (favRes.headers.get("content-type") || "").includes("image/svg+xml"),
+    favRes.status + " " + (favRes.headers.get("content-type") || ""),
+  );
 
   // 5b. Message actions: copy/edit/delete/regen, no "you" label, wider
   // column. Seed one exchange; check the rendered matrix, the pure edit

@@ -28,6 +28,7 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
 const STYLE_CSS: &str = include_str!("../web/style.css");
 const APP_JS: &str = include_str!("../web/app.js");
 const MARKED_JS: &[u8] = include_bytes!("../web/marked.min.js");
+const FAVICON_SVG: &str = include_str!("../web/favicon.svg");
 
 /// Static assets embedded at compile time: path → (content type, bytes).
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
@@ -36,6 +37,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/style.css" => Some(("text/css; charset=utf-8", STYLE_CSS.as_bytes())),
         "/app.js" => Some(("application/javascript; charset=utf-8", APP_JS.as_bytes())),
         "/marked.min.js" => Some(("application/javascript; charset=utf-8", MARKED_JS)),
+        "/favicon.svg" => Some(("image/svg+xml", FAVICON_SVG.as_bytes())),
         _ => None,
     }
 }
