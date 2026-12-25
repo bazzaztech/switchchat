@@ -475,8 +475,10 @@ async function main() {
   // jsdom has no layout, so scroll metrics are defined on #messages; the
   // bugs these catch: renderStream set programmaticScroll on *every*
   // frame (swallowing the next user scroll event, so the next token
-  // yanked the reader back to the bottom) and rebuilt the body via
-  // innerHTML, destroying the browser's scroll anchor mid-message.
+  // yanked the reader back to the bottom). The body re-renders as
+  // markdown per frame: the container node survives every delta (only its
+  // children are replaced), and native scroll anchoring is opted out
+  // (.msg-body overflow-anchor: none) so the swap can't fight the pin logic.
   w.eval(`(function () {
     const el = document.getElementById("messages");
     const m = window.__metrics = { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 };
@@ -492,9 +494,35 @@ async function main() {
   })()`);
   w.eval(`__metrics.scrollHeight = 1200; __metrics.scrollTop = 700; stickToBottom = true; programmaticScroll = false; __reply.content = "first line\\nsecond line"; renderStream();`);
   check("stream follows when pinned", w.eval("__metrics.scrollTop") === 1200, String(w.eval("__metrics.scrollTop")));
-  const bodyEl = w.eval("streamBodyNode.firstElementChild || streamBodyNode");
+  const bodyNode = w.eval("streamBodyNode");
   w.eval(`__reply.content += "\\nthird line"; renderStream();`);
-  check("stream body node survives a delta", (w.eval("streamBodyNode.firstElementChild || streamBodyNode") === bodyEl) && bodyEl.textContent.includes("third line"), "body node replaced");
+  check(
+    "stream body node survives a delta",
+    w.eval("streamBodyNode") === bodyNode && bodyNode.textContent.includes("third line"),
+    "body node replaced",
+  );
+  // The wall of text is gone: markdown renders live while the stream is in
+  // flight — headings, bold, and a code fence (an unclosed fence would be
+  // an open code block) — and the code-copy button is wired on the
+  // streaming node, not just the static path.
+  const mdContent = "## Title\n\n**bold** text\n\n```python\nprint(1)\n```";
+  w.eval(`__reply.content = ${JSON.stringify(mdContent)}; renderStream();`);
+  check(
+    "markdown renders mid-stream",
+    w.eval(
+      `!!(streamBodyNode.querySelector("h2") && streamBodyNode.querySelector("strong") && streamBodyNode.querySelector(".code-block code"))`,
+    ),
+  );
+  const streamCopyBtn = w.eval(`streamBodyNode.querySelector(".code-copy")`);
+  check("streaming code block has a copy button", !!streamCopyBtn);
+  if (streamCopyBtn) {
+    const before = streamCopyBtn.innerHTML;
+    streamCopyBtn.click();
+    check(
+      "streaming code copy flashes a check",
+      streamCopyBtn.innerHTML !== before && streamCopyBtn.innerHTML.includes("M20 6"),
+    );
+  }
   w.eval(`__metrics.scrollHeight = 2000; __metrics.scrollTop = 1000; stickToBottom = true; programmaticScroll = false; __reply.content += "\\nfourth line"; renderStream();`);
   check("stream does not yank when scrolled up", w.eval("__metrics.scrollTop") === 1000, String(w.eval("__metrics.scrollTop")));
   w.eval(`stickToBottom = false; programmaticScroll = false; __reply.content += "\\nfifth line"; renderStream();`);

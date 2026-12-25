@@ -380,15 +380,7 @@ function renderMessage(m, isLast, i) {
       msgAction(m, i, btn.dataset.act, btn);
     };
   });
-  wrap.querySelectorAll(".code-copy").forEach((btn) => {
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      const code = btn.closest(".code-block").querySelector("code");
-      copyText(code.textContent);
-      btn.innerHTML = ICONS.check;
-      setTimeout(() => (btn.innerHTML = ICONS.copy), 1200);
-    };
-  });
+  wireCodeCopy(wrap);
   const head = wrap.querySelector(".thinking-head");
   if (head) {
     head.onclick = () => {
@@ -423,9 +415,11 @@ const ICONS = {
 };
 
 // Code-block chrome — the llama.cpp webui's vocabulary: a header with the
-// language label and a copy button. The copy path is the message's own;
-// while a stream is live the button is disabled ("Code incomplete" — copy
-// is offered when the code is whole).
+// language label and a copy button. Code blocks render **live** while a
+// stream is in flight, and the button copies whatever is on screen — an
+// incomplete fence included; the copy grows with the code. Wiring lives in
+// wireCodeCopy (the static path calls it once per message; the streaming
+// path re-binds whenever the body re-renders).
 marked.use({
   renderer: {
     code({ text, lang }) {
@@ -442,6 +436,21 @@ marked.use({
     },
   },
 });
+
+/// Wire the code-block copy buttons under `root`: copy the block's text,
+/// flash a check as the feedback. Called by the static path (renderMessage)
+/// and by renderStream after every body re-render.
+function wireCodeCopy(root) {
+  root.querySelectorAll(".code-copy").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const code = btn.closest(".code-block").querySelector("code");
+      copyText(code.textContent);
+      btn.innerHTML = ICONS.check;
+      setTimeout(() => (btn.innerHTML = ICONS.copy), 1200);
+    };
+  });
+}
 
 let editing = null; // the message under edit (identity, not index)
 
@@ -970,15 +979,16 @@ function scheduleStreamRender() {
 
 /// Re-render only the streaming message — the thread stays put.
 ///
-/// Diffing, not replacing: every frame swapped the message's whole
-/// innerHTML and ran marked.parse over the full text, so the cost grew
-/// with the reply and the swap snapped layout (the jitter). Now the
-/// static parts (role line, thought head, chips) keep their nodes; only
-/// the text nodes change. The body is one persistent .msg-body node
-/// updated via textContent (no per-frame innerHTML rebuild — that
-/// destroyed the browser's scroll anchor every delta, so a reader
-/// scrolled up into the streaming message got snapped around).
-/// finalizeStream swaps in the full markdown render once.
+/// The static parts (role line, thought head, chips) keep their nodes; only
+/// the body is rebuilt — and the body is **markdown**, re-rendered per
+/// frame. The wall of raw text until finalize was the least readable minute
+/// of a stream. The old cost worries are answered where they came from: the
+/// parse is per *frame* (rAF-coalesced) and only when the content changed,
+/// not per chunk and not whole-message — marked + sanitize over a few KB is
+/// sub-millisecond. The scroll is the pin logic below's job alone, and
+/// .msg-body opts out of native scroll anchoring (overflow-anchor: none) so
+/// the swap can't fight it. An unclosed ``` fence renders as an open code
+/// block: code appears as it streams.
 
 function renderStream() {
   // The stream's thread owns the renderer. If we switched chats mid-stream,
@@ -1045,14 +1055,15 @@ function renderStream() {
     }
   }
 
-  // ── body: one persistent node, text only (no per-frame parse) ──
+  // ── body: one persistent node, markdown re-rendered per frame ──
   if (!streamBodyNode) {
     streamBodyNode = document.createElement("div");
     streamBodyNode.className = "msg-body";
     streamNode.appendChild(streamBodyNode);
   }
   if (reply.content !== bodyPrev) {
-    streamBodyNode.textContent = reply.content;
+    streamBodyNode.innerHTML = sanitizeHTML(marked.parse(reply.content));
+    wireCodeCopy(streamBodyNode);
     bodyPrev = reply.content;
   }
 

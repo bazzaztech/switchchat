@@ -181,6 +181,12 @@
   - **deps:** 4.5
   - **✓ 2026-06-12** — `StateConfig`/`StateEndpoint` in config.rs; `load_or_unload` checks the block first; `fetch_model_status` honours `status_path`; honest systemd error in `label_of`. 3 new tests (render expansion, configured endpoint single-POST, systemd error); 65 total. The config block rides the same fixture the schema tests read.
 
+- [x] **4.14 · the stream reads as it streams**
+  - **Do:** a streaming reply rendered as a **wall of raw markdown** until finalize — the body was `textContent`-only during the stream, a deliberate fix for two older bugs (per-chunk `marked.parse` + whole-message swap: cost grew with the reply; innerHTML swaps destroyed the scroll anchor). The cure was worse than the disease: nothing was readable until the last token. The body re-renders as markdown per rAF-coalesced frame (only when content changed); the old worries are answered where they came from — parse per *frame* not per chunk, marked+sanitize over a few KB is sub-ms; scroll is the pin logic's job alone and `.msg-body` opts out of native anchoring (`overflow-anchor: none`). Code blocks render live with wired copy buttons (an unclosed fence is an open code block; the copy grows with the code).
+  - **Done when:** a mid-stream reply shows headings/bold/code as they arrive; the body container survives every delta; scroll follow/hold unchanged; webcheck proves mid-stream formatting + the streaming copy button.
+  - **deps:** 4.9
+  - **✓ 2026-06-12** — `renderStream` body: `sanitizeHTML(marked.parse(...))` + `wireCodeCopy` (shared with the static path); `wireCodeCopy` extracted from renderMessage. webcheck: the delta-survival check now asserts container identity; 3 new checks (mid-stream markdown, copy button present, copy flash).
+
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.

@@ -445,8 +445,12 @@ Sidebar: list / new / rename / delete. The active engine+model is stored per thr
   threads (JSON) / the active thread (Markdown) and import JSON back (§4.8).
 - **Vanilla JS, no build step.** Streaming via `fetch` + `ReadableStream` +
   `TextDecoder`; parse SSE in the browser (the relay is a pure pipe — §6). Markdown
-  via vendored `marked`; code blocks rendered incrementally with a
-  `requestAnimationFrame`-throttled re-render to avoid jank on long threads.
+  via vendored `marked` — **rendered live while the stream is in flight**:
+  the streaming body re-renders per `requestAnimationFrame`-throttled frame
+  (only when the content changed), so a reply reads as formatted text as it
+  arrives, not as a wall of raw markdown until finalize. An unclosed ```
+  fence renders as an open code block; `.msg-body` opts out of native scroll
+  anchoring so the per-frame swap can't fight the pin logic.
 - **Inline modals, no native popups.** Rename, delete-confirm, and the token ask
   (both 401 paths) go through the dialog overlay — the switch-gate's card
   vocabulary — never `prompt()`/`confirm()`/`alert()`. Native widgets render

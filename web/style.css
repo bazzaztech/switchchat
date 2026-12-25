@@ -335,6 +335,10 @@ html, body {
   font-size: 13.5px;
 }
 .msg-body code { font-size: 0.92em; }
+/* The streaming body re-renders per frame (markdown); its children come and
+   go, so native scroll anchoring would fight the pin logic in renderStream.
+   The manual logic is the only authority on this node. */
+.msg-body { overflow-anchor: none; }
 .msg-body :not(pre) > code {
   background: var(--bg2);
   border-radius: 4px;
