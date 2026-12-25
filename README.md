@@ -33,6 +33,47 @@ On first run a shared token is generated at `~/.config/switchchat/token`
 (printed to stdout); the browser asks for it once. `make release` builds the
 host binary; see `TODO.md` 4.4.
 
+## Setup — running as a service
+
+`switchchat serve` in a terminal is the zero-setup path on any platform; the
+service is only for keeping it alive. The config, the web UI, and the relay
+are identical everywhere — what varies is persistence and engine controls.
+
+### macOS
+
+```bash
+sudo ./install.sh
+```
+
+Builds (or reuses `dist/`), installs the binary, and loads a launchd job with
+`KeepAlive`. Logs: `~/Library/Logs/switchchat.log`. Engine controls use the
+`service.launchd` labels in `engines.json`.
+
+### Linux
+
+Build from source (`cargo build --release` — the Makefile cross-compiles for
+`aarch64`/`x86_64` gnu when the rustup targets are installed), drop the binary
+somewhere on `PATH`, then a systemd **user** unit (`dist/switchchat.service`):
+
+```bash
+sudo cp target/release/switchchat /usr/local/bin/
+systemctl --user daemon-reload   # with the unit in ~/.config/systemd/user/
+systemctl --user enable --now switchchat
+journalctl --user -u switchchat -f
+```
+
+One caveat: the `systemctl` adapter for engine controls lands with 4.4 —
+until then a `service.systemd` engine says so honestly, and you start/stop
+your engines yourself. Chat, status, and the relay work either way.
+
+### Windows
+
+Run `switchchat.exe serve` from a terminal (Task Scheduler or NSSM for
+persistence). Chat, status, and the relay work in full; engine controls
+don't — there's no launchd or systemd to drive. The token needs no
+`/dev/urandom`: when it's missing, a clock-seeded fallback generates it, so
+the gate is a real gate, not an accidental dev hatch.
+
 ## Configuration
 
 One block per inference engine in `~/.config/switchchat/engines.json`. The

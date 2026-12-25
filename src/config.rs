@@ -303,8 +303,13 @@ impl Config {
 /// configured (then the gate stays open: the dev hatch is opting out by
 /// removing the key from engines.json).
 ///
-/// 16 bytes from `/dev/urandom`, hex-encoded; the file is 0600 — it's a
-/// credential.
+/// 16 bytes, hex-encoded; the file is 0600 — it's a credential. The source
+/// is `/dev/urandom` where it exists; Windows has no such file, and a
+/// configured-but-uncreatable token would otherwise fail *silently* — the
+/// gate reads a missing file as "open", the dev hatch by accident. The
+/// fallback seeds an xorshift from the clock, the pid, and a stack address:
+/// not cryptographic, but a LAN token for a single-user tool, and loud
+/// beats invisible.
 pub fn ensure_token(cfg: &Config) -> std::io::Result<Option<String>> {
     let Some(file) = &cfg.token_file else {
         return Ok(None);
@@ -314,9 +319,14 @@ pub fn ensure_token(cfg: &Config) -> std::io::Result<Option<String>> {
         return Ok(None);
     }
 
-    use std::io::Read as _;
     let mut buf = [0u8; 16];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut buf)?;
+    match std::fs::File::open("/dev/urandom") {
+        Ok(mut f) => {
+            use std::io::Read as _;
+            f.read_exact(&mut buf)?;
+        }
+        Err(_) => random_bytes_fallback(&mut buf),
+    }
     let token: String = buf.iter().map(|b| format!("{b:02x}")).collect();
 
     if let Some(parent) = path.parent() {
@@ -329,6 +339,26 @@ pub fn ensure_token(cfg: &Config) -> std::io::Result<Option<String>> {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     }
     Ok(Some(token))
+}
+
+/// The no-`/dev/urandom` fallback (Windows): xorshift64\* seeded from the
+/// clock, the pid, and a stack address. Not cryptographic — see ensure_token.
+fn random_bytes_fallback(buf: &mut [u8; 16]) {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let mut seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    seed ^= (std::process::id() as u64) << 32;
+    seed ^= buf.as_ptr() as u64;
+    for b in buf.iter_mut() {
+        seed ^= seed >> 30;
+        seed = seed.wrapping_mul(0xbf58476d1ce4e5b9);
+        seed ^= seed >> 27;
+        seed = seed.wrapping_mul(0x94d049bb133111eb);
+        seed ^= seed >> 31;
+        *b = seed as u8;
+    }
 }
 
 #[cfg(test)]
@@ -517,5 +547,16 @@ mod tests {
         assert!(super::ensure_token(&open).unwrap().is_none());
 
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn fallback_bytes_are_sane() {
+        // The no-/dev/urandom path: 16 bytes, and not all the same seed.
+        let mut a = [0u8; 16];
+        let mut b = [0u8; 16];
+        super::random_bytes_fallback(&mut a);
+        super::random_bytes_fallback(&mut b);
+        assert_ne!(a, b);
+        assert!(a.iter().any(|&x| x != 0));
     }
 }
