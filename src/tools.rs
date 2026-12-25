@@ -335,7 +335,7 @@ pub fn list_tools<H: Http>(
     let key = cfg.api_key().ok().flatten();
     // Tier 1: the engine itself.
     if let Some(defs) = plane_list(cfg, engine, http, &key, SRC_ENGINE) {
-        return (defs, SRC_ENGINE);
+        return (with_builtin_search(defs, cfg, tc), SRC_ENGINE);
     }
     // Tier 2: siblings in config order.
     for sib in &cfg.engines {
@@ -343,7 +343,7 @@ pub fn list_tools<H: Http>(
             continue;
         }
         if let Some(defs) = plane_list(cfg, sib, http, &key, SRC_SIBLING) {
-            return (defs, SRC_SIBLING);
+            return (with_builtin_search(defs, cfg, tc), SRC_SIBLING);
         }
     }
     // Tier 3: builtin. The list is the only place `tc` touches here — the
@@ -352,6 +352,32 @@ pub fn list_tools<H: Http>(
         builtin_definitions(effective_search_url(cfg, tc).as_deref()),
         SRC_BUILTIN,
     )
+}
+
+/// The floor (§4.10): a plane's list gains the builtin's `web_search`
+/// when search is armed (a SearXNG url is configured). The override map
+/// routes tools the engine *exposes* — but an engine that exposes no
+/// search at all would otherwise never offer one, armed or not. Deduped
+/// by name: a plane that exposes `web_search` introduces itself, and the
+/// builtin's is redundant. `web_fetch` is NOT merged — it stays the
+/// dark-plane floor, because merging it would put two fetches on every
+/// plane'd machine; the one who wants builtin fetch routes an existing
+/// tool instead.
+fn with_builtin_search(defs: Vec<Value>, cfg: &Config, tc: &ToolConfig) -> Vec<Value> {
+    let Some(url) = effective_search_url(cfg, tc) else {
+        return defs;
+    };
+    let has_search = defs.iter().any(|d| d["function"]["name"] == "web_search");
+    if has_search {
+        return defs;
+    }
+    let mut defs = defs;
+    defs.extend(
+        builtin_definitions(Some(&url))
+            .into_iter()
+            .filter(|d| d["function"]["name"] == "web_search"),
+    );
+    defs
 }
 
 fn plane_list<H: Http>(
@@ -659,6 +685,50 @@ mod tests {
         assert_eq!(src, SRC_ENGINE);
         // The builtin never got a chance to say "unknown tool".
         assert!(!content.contains("unknown tool"));
+    }
+
+    #[test]
+    fn armed_search_joins_a_planes_list() {
+        // The floor (§4.10): search armed → web_search joins the plane's
+        // list, so an engine that exposes no search still offers one.
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let mut http = FakeHttp::new();
+        http.gets.insert(
+            "http://127.0.0.1:8080/tools".into(),
+            json!([{ "tool": "fetch_fetch", "definition": { "type": "function", "function": { "name": "fetch_fetch" } } }]),
+        );
+        let tc = ToolConfig {
+            search_url: Some("http://sxg:8080".into()),
+            ..Default::default()
+        };
+        let (defs, src) = list_tools(&c, &llama, &http, &tc);
+        assert_eq!(src, SRC_ENGINE);
+        let names: Vec<&str> = defs
+            .iter()
+            .map(|d| d["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["fetch_fetch", "web_search"]);
+        // Not armed → the plane's list alone.
+        let (defs, _) = list_tools(&c, &llama, &http, &ToolConfig::default());
+        assert_eq!(defs.len(), 1);
+        // The plane already exposes web_search → it introduces itself, no
+        // duplicate appended.
+        let mut http2 = FakeHttp::new();
+        http2.gets.insert(
+            "http://127.0.0.1:8080/tools".into(),
+            json!([
+                { "tool": "fetch_fetch", "definition": { "type": "function", "function": { "name": "fetch_fetch" } } },
+                { "tool": "web_search", "definition": { "type": "function", "function": { "name": "web_search" } } }
+            ]),
+        );
+        let (defs, _) = list_tools(&c, &llama, &http2, &tc);
+        assert_eq!(
+            defs.iter()
+                .filter(|d| d["function"]["name"] == "web_search")
+                .count(),
+            1
+        );
     }
 
     #[test]

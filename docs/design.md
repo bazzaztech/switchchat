@@ -545,6 +545,18 @@ dropdown and an Override button per tool: pick `switchchat search` or
 the screen is per-engine (discovery), the routing is machine-wide, because
 the same tool name reached via a sibling resolves the same way.
 
+**The floor: armed search joins every list.** Routing alone leaves a gap —
+the override map routes tools the engine *exposes*, and an engine that
+exposes no search at all would never offer one, armed or not (the builtin
+list that carries `web_search` is tier 3, shadowed by any answering plane).
+So a plane's list gains `web_search` when search is armed, deduped by name:
+a plane that exposes its own introduces itself, and the builtin's is
+redundant. The row renders as builtin's own (a `switchchat` badge, no
+routing controls — it already runs there). `web_fetch` is deliberately
+*not* merged: it stays the dark-plane floor, because merging it would put
+two fetches on every plane'd machine; the one who wants builtin fetch
+routes an existing tool instead.
+
 The override is **routing, not substitution**: the plane's definition keeps
 its name, description, and parameters (richer than the builtin's; `url` /
 `query` are the one argument both speak), and execution of the named tool

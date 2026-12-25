@@ -199,6 +199,12 @@
   - **deps:** 4.6
   - **✓ 2026-06-12** — `ToolConfig` (search_url, fetch_max, overrides) parsed from the query string on both tool endpoints; `execute_tool` checks the map first — named tool → builtin, planes skipped; `effective_search_url`/`effective_fetch_max` give the request precedence; `builtin_definitions` takes the effective url. The drawer: tools section (url + cap) + per-card tool rows (name, dropdown, override, badge); the map is global in settings. 4 new Rust tests (override fetch/search routing, tier-3 gating, precedence); 72 total. design.md §4.10 + README record it.
 
+- [x] **4.17 · the floor: armed search joins every list**
+  - **Do:** the owner: "shouldn't I see an override for web search for each engine?" — and the gap 4.16 left: the override map routes tools the engine *exposes*, but no engine on the machine exposes search (llama.cpp's plane has fetch_fetch only, oMLX's MCP is SDK-broken, Splash has none), and the builtin list carrying `web_search` is tier 3 — shadowed by any answering plane. Armed search was still invisible to the model and to the cards. Routing alone isn't enough; the builtin needs a floor.
+  - **Done when:** a plane's list gains `web_search` when search is armed (deduped by name — the plane's own wins); the row renders as builtin's own (badge, no routing controls); `web_fetch` stays the dark-plane floor (merging it would double fetch on every plane'd machine); webcheck proves the armed search reaches the cards.
+  - **deps:** 4.16
+  - **✓ 2026-06-12** — `with_builtin_search` on the tier-1/2 returns; the drawer renders builtin-named rows as a `switchchat` badge. 1 new Rust test (armed join, unarmed absent, plane's own dedups); 73 total. design.md §4.10 records the floor.
+
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.

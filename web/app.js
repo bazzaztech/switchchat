@@ -1824,15 +1824,24 @@ async function fillEngineTools(name) {
         const fname = t.function?.name || "?";
         const desc = t.function?.description || "";
         const cur = ovr[fname] || "";
+        // The merged builtin (web_search, armed by the SearXNG url) is
+        // already switchchat's — no routing controls to set. A plane that
+        // exposes its own web_search dedups before the merge, so a
+        // builtin-named row here is always the builtin's.
+        const builtin = fname === "web_search" || fname === "web_fetch";
         return `<div class="tool-row">
         <span class="t-name" title="${esc(desc)}">${esc(fname)}</span>
-        <select class="t-kind" data-tool="${esc(fname)}">
+        ${
+          builtin
+            ? `<span class="t-badge">switchchat</span>`
+            : `<select class="t-kind" data-tool="${esc(fname)}">
           <option value="">engine</option>
           <option value="search"${searchOn ? "" : " disabled"}>switchchat search</option>
           <option value="fetch">switchchat fetch</option>
         </select>
         <button class="op-btn t-override" data-tool="${esc(fname)}" data-engine="${esc(name)}">${cur ? "update" : "override"}</button>
-        ${cur ? `<span class="t-badge">→ ${esc(cur)}</span>` : ""}
+        ${cur ? `<span class="t-badge">→ ${esc(cur)}</span>` : ""}`
+        }
       </div>`;
       })
       .join("");

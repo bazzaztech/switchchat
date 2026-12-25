@@ -240,6 +240,15 @@ async function main() {
     !!toolRow,
     d.querySelector(".engine-tools")?.innerHTML.slice(0, 120) || "(none)",
   );
+  // The floor (§4.10): search was armed a moment ago, so web_search joins
+  // the plane's list — an engine that exposes no search still offers one.
+  check(
+    "the armed search joins the list",
+    [...d.querySelectorAll(".engine-tools .t-name")].some(
+      (n) => n.textContent === "web_search",
+    ),
+    [...d.querySelectorAll(".engine-tools .t-name")].map((n) => n.textContent).join(","),
+  );
   if (toolRow) {
     toolRow.querySelector(".t-kind").value = "fetch";
     toolRow.querySelector(".t-override").click();
