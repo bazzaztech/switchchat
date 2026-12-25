@@ -259,11 +259,23 @@ async function main() {
     optsOf(searchRow).some(([v, dis]) => v === "switchchat" && !dis),
     JSON.stringify(optsOf(searchRow)),
   );
-  // The fetch row offers the engine's fetch (fetch_fetch) — live, since
-  // the plane exposes a url-param tool.
+  // The fetch row offers fetch, live: the engine's own url-param tool
+  // (fetch_fetch) when the first engine exposes one, switchchat's builtin
+  // otherwise — engines differ (llama.cpp ships its own, splash/omlx don't).
+  let engFetch = false;
+  try {
+    const tok = w.eval("state.settings.token") || "";
+    const tr = await w.fetch(`/api/engines/${encodeURIComponent(eng)}/tools`, {
+      headers: tok ? { Authorization: "Bearer " + tok } : {},
+    });
+    engFetch = (await tr.json()).source === "engine";
+  } catch {
+    /* engine unreachable — expect the builtin */
+  }
+  const wantFetchOpt = engFetch ? "engine" : "switchchat";
   check(
-    "the fetch row offers the engine's fetch",
-    optsOf(fetchRow).some(([v, dis]) => v === "engine" && !dis),
+    `the fetch row offers ${wantFetchOpt}'s fetch (live: ${eng})`,
+    optsOf(fetchRow).some(([v, dis]) => v === wantFetchOpt && !dis),
     JSON.stringify(optsOf(fetchRow)),
   );
   // Every card has a fetch row — switchchat supplies fetch unconditionally,
