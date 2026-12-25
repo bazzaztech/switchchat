@@ -1,7 +1,8 @@
 # Switchchat — Design
 
-> The specification, derived from [`conversation.md`](conversation.md) (the design
-> record — read it for the *why*). This doc is the *what*.
+> The specification, derived from the design record (`conversation.md`, kept
+> with the working copy, not published — the *why* is summarized here and in
+> the ledger). This doc is the *what*.
 >
 > Status: design phase. Nothing here is built yet; it is the blueprint the
 > implementation follows.
@@ -163,7 +164,7 @@ the paths tried and the one-line recipe instead of a bare IO error.
   // ── tools (global; §4.10) ───────────────────────────────────────────
   "tools": {
     "builtin": {                            // the tier-3 executor — works with any engine
-      "search": { "searxng_url": "http://192.168.1.252:8080" }, // enables web_search; absent ⇒ disabled
+      "search": { "searxng_url": "http://192.0.2.10:8080" }, // enables web_search; absent ⇒ disabled
       "fetch":  { "max_length": 20000 }      // web_fetch; enabled by default, length-capped
     }
   },

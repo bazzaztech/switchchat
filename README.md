@@ -19,8 +19,7 @@ plugins, no upsell.
 > **Status:** Phases 0–3 and most of 4 are built (`serve`, `tui`, `status`,
 > `ctl`, the web UI, and the control endpoints); the tools plane (4.6/4.7)
 > and release packaging (4.4) are next. [`TODO.md`](TODO.md) is the status
-> ledger; [`docs/design.md`](docs/design.md) is the specification and
-> [`docs/conversation.md`](docs/conversation.md) the design record.
+> ledger; [`docs/design.md`](docs/design.md) is the specification.
 
 ## Install
 

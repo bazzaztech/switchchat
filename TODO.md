@@ -6,7 +6,8 @@
 >
 > **How a session works:** read this file (and `docs/design.md` for detail), take
 > the next unblocked `[ ]` item, do it, satisfy its **Done when**, flip the
-> checkbox, commit. The design's *why* lives in `docs/conversation.md`.
+> checkbox, commit. The design's *why* lives in the design record
+> (`docs/conversation.md` — kept with the working copy, not published).
 
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.

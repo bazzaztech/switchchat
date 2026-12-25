@@ -5,7 +5,7 @@
   "api_key_file": "~/.config/switchchat/api-key",
   "tools": {
     "builtin": {
-      "search": { "searxng_url": "http://192.168.1.252:8080" },
+      "search": { "searxng_url": "http://192.0.2.10:8080" },
       "fetch": { "max_length": 20000 }
     }
   },
@@ -33,7 +33,7 @@
     {
       "name": "SPLASH",
       "short": "SPLASH",
-      "host": "192.168.1.50",
+      "host": "192.0.2.50",
       "port": 8082,
       "models": {
         "file": "~/splash-models.json",
