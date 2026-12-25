@@ -100,6 +100,24 @@
             <option value="high">high</option>
           </select>
         </label>
+        <div class="drawer-label">tools</div>
+        <div class="drawer-row">
+          <label class="drawer-field">
+            searxng url
+            <input id="set-search-url" type="text" placeholder="http://host:port — enables switchchat web_search" autocomplete="off" />
+          </label>
+          <label class="drawer-field">
+            fetch max length
+            <input id="set-fetch-max" type="number" step="1000" min="1" placeholder="20000" />
+          </label>
+        </div>
+        <p class="drawer-note">
+          Builtin search/fetch config rides on every tool request and wins
+          over engines.json. Per-tool overrides live on the engine cards
+          below: pick a tool the engine exposes, choose switchchat search or
+          fetch, click override — that tool then runs on switchchat instead
+          of the engine's plane.
+        </p>
         <div class="drawer-label">engines</div>
         <div id="set-engines"></div>
         <p class="drawer-note">

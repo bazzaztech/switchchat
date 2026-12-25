@@ -36,6 +36,62 @@ pub trait Builtin {
     fn fetch(&self, url: &str, max_length: usize) -> Result<String, String>;
 }
 
+/// Builtin tool config riding on the request (§4.10) — the browser's
+/// settings: the SearXNG URL, the fetch cap, and the user-authored override
+/// map (tool name → "search"|"fetch"). The request wins over engines.json,
+/// which stays the headless default. The override map is *routing*: the
+/// named plane tool keeps its definition (name, description, parameters)
+/// and its execution moves to the builtin — the plane's schema is richer
+/// than the builtin's, and `url`/`query` are the one argument both speak.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ToolConfig {
+    pub search_url: Option<String>,
+    pub fetch_max: Option<usize>,
+    pub overrides: Vec<(String, String)>,
+}
+
+impl ToolConfig {
+    /// The builtin kind the user routed this tool to, if any.
+    pub fn override_kind(&self, tool: &str) -> Option<&str> {
+        self.overrides
+            .iter()
+            .find(|(name, _)| name == tool)
+            .map(|(_, kind)| kind.as_str())
+    }
+}
+
+/// The effective SearXNG URL: the request's, else engines.json's — an empty
+/// string means "off" in both.
+pub fn effective_search_url(cfg: &Config, tc: &ToolConfig) -> Option<String> {
+    let from_req = tc
+        .search_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(u) = from_req {
+        return Some(u);
+    }
+    cfg.tools
+        .as_ref()
+        .and_then(|t| t.builtin.as_ref())
+        .and_then(|b| b.search.as_ref())
+        .map(|s| s.searxng_url.clone())
+        .filter(|s| !s.trim().is_empty())
+}
+
+/// The effective fetch cap: the request's, else engines.json's, else 20k.
+pub fn effective_fetch_max(cfg: &Config, tc: &ToolConfig) -> usize {
+    tc.fetch_max.unwrap_or_else(|| {
+        cfg.tools
+            .as_ref()
+            .and_then(|t| t.builtin.as_ref())
+            .and_then(|b| b.fetch.as_ref())
+            .map(|f| f.max_length)
+            .unwrap_or(20_000)
+    })
+}
+
 pub struct RealHttp;
 impl Http for RealHttp {
     fn get(&self, url: &str, key: Option<&str>) -> Option<Value> {
@@ -204,15 +260,10 @@ fn custom_plane(engine: &Engine) -> Option<(String, String, String)> {
 }
 
 /// The builtin definitions this config enables (§4.10 tier 3).
-pub fn builtin_definitions(cfg: &Config) -> Vec<Value> {
+pub fn builtin_definitions(search_url: Option<&str>) -> Vec<Value> {
     let mut defs = Vec::new();
-    if let Some(search) = cfg
-        .tools
-        .as_ref()
-        .and_then(|t| t.builtin.as_ref())
-        .and_then(|b| b.search.as_ref())
-    {
-        if !search.searxng_url.is_empty() {
+    if let Some(url) = search_url {
+        if !url.trim().is_empty() {
             defs.push(json!({
                 "type": "function",
                 "function": {
@@ -272,7 +323,12 @@ pub fn normalize_definitions(body: &Value) -> Vec<Value> {
 
 /// Resolve tool definitions for `engine`: its plane, then siblings', then
 /// the builtin set. `(definitions, source)`.
-pub fn list_tools<H: Http>(cfg: &Config, engine: &Engine, http: &H) -> (Vec<Value>, Source) {
+pub fn list_tools<H: Http>(
+    cfg: &Config,
+    engine: &Engine,
+    http: &H,
+    tc: &ToolConfig,
+) -> (Vec<Value>, Source) {
     if engine.tools.as_ref().is_some_and(|t| t.is_off()) {
         return (Vec::new(), SRC_BUILTIN);
     }
@@ -290,8 +346,12 @@ pub fn list_tools<H: Http>(cfg: &Config, engine: &Engine, http: &H) -> (Vec<Valu
             return (defs, SRC_SIBLING);
         }
     }
-    // Tier 3: builtin.
-    (builtin_definitions(cfg), SRC_BUILTIN)
+    // Tier 3: builtin. The list is the only place `tc` touches here — the
+    // override map routes *execution*; definitions are untouched.
+    (
+        builtin_definitions(effective_search_url(cfg, tc).as_deref()),
+        SRC_BUILTIN,
+    )
 }
 
 fn plane_list<H: Http>(
@@ -328,7 +388,29 @@ pub fn execute_tool<H: Http, B: Builtin>(
     arguments: &Value,
     http: &H,
     builtin: &B,
+    tc: &ToolConfig,
 ) -> (String, bool, Source) {
+    // User-authored routing (§4.10): the name is in the override map → it
+    // runs on switchchat, planes skipped. The builtin ignores arguments it
+    // doesn't know; `url`/`query` are the one argument both speak. The map
+    // is keyed on the exact name the model calls, so no definition swap is
+    // needed — and no plane can win the name by accident.
+    if let Some(kind) = tc.override_kind(tool) {
+        let result = match kind {
+            "search" => {
+                let query = arguments.get("query").and_then(Value::as_str).unwrap_or("");
+                builtin.search(query)
+            }
+            _ => {
+                let url = arguments.get("url").and_then(Value::as_str).unwrap_or("");
+                builtin.fetch(url, effective_fetch_max(cfg, tc))
+            }
+        };
+        return match result {
+            Ok(c) => (c, false, SRC_BUILTIN),
+            Err(e) => (e, true, SRC_BUILTIN),
+        };
+    }
     let key = cfg.api_key().ok().flatten();
     let mut owners: Vec<(&Engine, Source)> = vec![(engine, SRC_ENGINE)];
     owners.extend(
@@ -356,14 +438,7 @@ pub fn execute_tool<H: Http, B: Builtin>(
         }
         "web_fetch" => {
             let url = arguments.get("url").and_then(Value::as_str).unwrap_or("");
-            let max = cfg
-                .tools
-                .as_ref()
-                .and_then(|t| t.builtin.as_ref())
-                .and_then(|b| b.fetch.as_ref())
-                .map(|f| f.max_length)
-                .unwrap_or(20_000);
-            match builtin.fetch(url, max) {
+            match builtin.fetch(url, effective_fetch_max(cfg, tc)) {
                 Ok(c) => (c, false, SRC_BUILTIN),
                 Err(e) => (e, true, SRC_BUILTIN),
             }
@@ -513,7 +588,7 @@ mod tests {
             "http://127.0.0.1:8082/tools".into(),
             json!([{ "tool": "t", "definition": { "type": "function" } }]),
         );
-        let (defs, src) = list_tools(&c, &splash, &http);
+        let (defs, src) = list_tools(&c, &splash, &http, &ToolConfig::default());
         assert_eq!(src, SRC_ENGINE);
         assert_eq!(defs.len(), 1);
         // SPLASH down (no /tools), LLAMA sibling answers via oMLX shape.
@@ -522,11 +597,11 @@ mod tests {
             "http://127.0.0.1:8080/v1/mcp/tools".into(),
             json!({ "tools": [{ "name": "mcp_search", "parameters": {} }] }),
         );
-        let (defs, src) = list_tools(&c, &splash, &http2);
+        let (defs, src) = list_tools(&c, &splash, &http2, &ToolConfig::default());
         assert_eq!(src, SRC_SIBLING);
         assert_eq!(defs[0]["function"]["name"], "mcp_search");
         // Nobody answers → builtin.
-        let (defs, src) = list_tools(&c, &splash, &FakeHttp::new());
+        let (defs, src) = list_tools(&c, &splash, &FakeHttp::new(), &ToolConfig::default());
         assert_eq!(src, SRC_BUILTIN);
         assert!(defs.iter().any(|d| d["function"]["name"] == "web_fetch"));
     }
@@ -547,6 +622,7 @@ mod tests {
             &json!({"query": "x"}),
             &http,
             &FakeBuiltin,
+            &ToolConfig::default(),
         );
         assert_eq!((content.as_str(), is_error, src), ("ok", false, SRC_ENGINE));
         assert!(http.post_log.lock().unwrap()[0].contains("\"params\""));
@@ -573,6 +649,7 @@ mod tests {
             &json!({"url": "https://x"}),
             &http,
             &FakeBuiltin,
+            &ToolConfig::default(),
         );
         assert_eq!(
             content,
@@ -582,6 +659,114 @@ mod tests {
         assert_eq!(src, SRC_ENGINE);
         // The builtin never got a chance to say "unknown tool".
         assert!(!content.contains("unknown tool"));
+    }
+
+    #[test]
+    fn a_user_override_routes_the_tool_to_the_builtin() {
+        // The plane answers fetch_fetch with "ok" — and the user's override
+        // map says fetch. The builtin wins: planes are skipped for the
+        // named tool, and the plane's definition never changes (the map
+        // routes execution; the model keeps the richer plane schema).
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let mut http = FakeHttp::new();
+        http.posts.insert(
+            "http://127.0.0.1:8080/tools".into(),
+            json!({ "plain_text_response": "plane did it" }),
+        );
+        let tc = ToolConfig {
+            overrides: vec![("fetch_fetch".into(), "fetch".into())],
+            ..Default::default()
+        };
+        let (content, is_error, src) = execute_tool(
+            &c,
+            &llama,
+            "fetch_fetch",
+            &json!({"url": "https://x"}),
+            &http,
+            &FakeBuiltin,
+            &tc,
+        );
+        assert_eq!(content, "fetched https://x"); // FakeBuiltin's fetch, not the plane's
+        assert!(!is_error);
+        assert_eq!(src, SRC_BUILTIN);
+    }
+
+    #[test]
+    fn an_override_search_uses_the_builtin_search() {
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let tc = ToolConfig {
+            overrides: vec![("searxng_web_search".into(), "search".into())],
+            ..Default::default()
+        };
+        let (content, is_error, src) = execute_tool(
+            &c,
+            &llama,
+            "searxng_web_search",
+            &json!({"query": "q"}),
+            &FakeHttp::new(),
+            &FakeBuiltin,
+            &tc,
+        );
+        assert_eq!(content, "results for q");
+        assert!(!is_error);
+        assert_eq!(src, SRC_BUILTIN);
+    }
+
+    #[test]
+    fn tier3_search_is_gated_on_the_request_url() {
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let (defs, _) = list_tools(&c, &llama, &FakeHttp::new(), &ToolConfig::default());
+        assert!(
+            !defs.iter().any(|d| d["function"]["name"] == "web_search"),
+            "no url anywhere — search stays off"
+        );
+        let tc = ToolConfig {
+            search_url: Some("http://sxg:8080".into()),
+            ..Default::default()
+        };
+        let (defs, _) = list_tools(&c, &llama, &FakeHttp::new(), &tc);
+        assert!(defs.iter().any(|d| d["function"]["name"] == "web_search"));
+    }
+
+    #[test]
+    fn request_config_wins_over_engines_json() {
+        let mut c = cfg(vec![]);
+        c.tools = Some(crate::config::ToolsConfig {
+            builtin: Some(crate::config::BuiltinTools {
+                search: Some(crate::config::SearchTools {
+                    searxng_url: "http://from-config:8080".into(),
+                }),
+                fetch: Some(crate::config::FetchTools { max_length: 5000 }),
+            }),
+        });
+        let tc = ToolConfig {
+            search_url: Some(" http://from-request:8080 ".into()),
+            fetch_max: Some(9999),
+            ..Default::default()
+        };
+        assert_eq!(
+            effective_search_url(&c, &tc).as_deref(),
+            Some("http://from-request:8080")
+        );
+        assert_eq!(effective_fetch_max(&c, &tc), 9999);
+        let empty = ToolConfig::default();
+        assert_eq!(
+            effective_search_url(&c, &empty).as_deref(),
+            Some("http://from-config:8080")
+        );
+        assert_eq!(effective_fetch_max(&c, &empty), 5000);
+        // A blank request url falls back to config — not to "off".
+        let blank = ToolConfig {
+            search_url: Some("  ".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            effective_search_url(&c, &blank).as_deref(),
+            Some("http://from-config:8080")
+        );
     }
 
     #[test]
@@ -597,6 +782,7 @@ mod tests {
             &json!({}),
             &FakeHttp::new(), // no rules — every plane silent
             &FakeBuiltin,
+            &ToolConfig::default(),
         );
         assert_eq!(
             (content.as_str(), is_error, src),
@@ -615,6 +801,7 @@ mod tests {
             &json!({"query": "weather"}),
             &FakeHttp::new(),
             &FakeBuiltin,
+            &ToolConfig::default(),
         );
         assert_eq!(
             (content.as_str(), src),
@@ -627,6 +814,7 @@ mod tests {
             &json!({"url": "http://x"}),
             &FakeHttp::new(),
             &FakeBuiltin,
+            &ToolConfig::default(),
         );
         assert_eq!(content, "fetched http://x");
     }

@@ -139,6 +139,66 @@ fn path_of(target: &str) -> &str {
     target.split(['?', '#']).next().unwrap_or("/")
 }
 
+/// The query string of a request target, sans fragment.
+fn query_of(target: &str) -> &str {
+    target
+        .split_once('?')
+        .map(|(_, q)| q.split('#').next().unwrap_or(""))
+        .unwrap_or("")
+}
+
+/// Percent-decode a query value (the browser's URLSearchParams encodes;
+/// a hand-typed curl might not — both arrive here).
+fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (
+                (b[i + 1] as char).to_digit(16),
+                (b[i + 2] as char).to_digit(16),
+            ) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Parse the builtin tool config from a query string (§4.10):
+/// `search_url=…&fetch_max=…&overrides=name:kind,name:kind`.
+fn tool_config_from_query(q: &str) -> crate::tools::ToolConfig {
+    let mut tc = crate::tools::ToolConfig::default();
+    for pair in q.split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
+        let v = pct_decode(v);
+        match k {
+            "search_url" => tc.search_url = Some(v),
+            "fetch_max" => tc.fetch_max = v.parse().ok(),
+            "overrides" => {
+                for item in v.split(',') {
+                    if let Some((name, kind)) = item.split_once(':') {
+                        let name = name.trim();
+                        let kind = kind.trim();
+                        if !name.is_empty() && !kind.is_empty() {
+                            tc.overrides.push((name.to_string(), kind.to_string()));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    tc
+}
+
 // ── routes ────────────────────────────────────────────────────────────────
 
 fn authorized(req: &Request, token: &str) -> bool {
@@ -195,7 +255,7 @@ fn route(stream: &mut TcpStream, cfg: &Config, ctrl: &dyn Controller) {
     if req.method == "GET" {
         if let Some(rest) = path.strip_prefix("/api/engines/") {
             if let Some(name) = rest.strip_suffix("/tools") {
-                tools_list(stream, cfg, name);
+                tools_list(stream, cfg, name, query_of(&req.target));
                 return;
             }
         }
@@ -216,7 +276,7 @@ fn route(stream: &mut TcpStream, cfg: &Config, ctrl: &dyn Controller) {
                 }
             };
             if op == "tool-execute" {
-                tool_execute(stream, cfg, name, &body);
+                tool_execute(stream, cfg, name, &body, query_of(&req.target));
                 return;
             }
             control_op(stream, cfg, ctrl, name, op, &body);
@@ -245,7 +305,10 @@ fn route(stream: &mut TcpStream, cfg: &Config, ctrl: &dyn Controller) {
 }
 
 /// `GET /api/engines/:name/tools` — resolved definitions + source (§4.10).
-fn tools_list(stream: &mut TcpStream, cfg: &Config, name: &str) {
+/// The request's tool config (search_url / fetch_max / overrides) shapes the
+/// builtin tier's definitions; the override map itself routes execution and
+/// leaves the list untouched.
+fn tools_list(stream: &mut TcpStream, cfg: &Config, name: &str, query: &str) {
     let Some(engine) = cfg
         .engines
         .iter()
@@ -254,7 +317,8 @@ fn tools_list(stream: &mut TcpStream, cfg: &Config, name: &str) {
         json_err(stream, "404 Not Found", &format!("unknown engine: {name}"));
         return;
     };
-    let (defs, source) = crate::tools::list_tools(cfg, engine, &crate::tools::RealHttp);
+    let tc = tool_config_from_query(query);
+    let (defs, source) = crate::tools::list_tools(cfg, engine, &crate::tools::RealHttp, &tc);
     json(
         stream,
         "200 OK",
@@ -263,8 +327,10 @@ fn tools_list(stream: &mut TcpStream, cfg: &Config, name: &str) {
 }
 
 /// `POST /api/engines/:name/tool-execute` — `{tool, arguments}` →
-/// `{content, is_error, source}` (§4.10).
-fn tool_execute(stream: &mut TcpStream, cfg: &Config, name: &str, body: &[u8]) {
+/// `{content, is_error, source}` (§4.10). The request's tool config wins
+/// over engines.json: the override map routes named tools to the builtin
+/// executor, which is built with the effective SearXNG URL.
+fn tool_execute(stream: &mut TcpStream, cfg: &Config, name: &str, body: &[u8], query: &str) {
     let Some(engine) = cfg
         .engines
         .iter()
@@ -279,13 +345,10 @@ fn tool_execute(stream: &mut TcpStream, cfg: &Config, name: &str, body: &[u8]) {
         return;
     };
     let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
-    let searxng_url = cfg
-        .tools
-        .as_ref()
-        .and_then(|t| t.builtin.as_ref())
-        .and_then(|b| b.search.as_ref())
-        .map(|s| s.searxng_url.clone());
-    let builtin = crate::tools::RealBuiltin { searxng_url };
+    let tc = tool_config_from_query(query);
+    let builtin = crate::tools::RealBuiltin {
+        searxng_url: crate::tools::effective_search_url(cfg, &tc),
+    };
     let (content, is_error, source) = crate::tools::execute_tool(
         cfg,
         engine,
@@ -293,6 +356,7 @@ fn tool_execute(stream: &mut TcpStream, cfg: &Config, name: &str, body: &[u8]) {
         &arguments,
         &crate::tools::RealHttp,
         &builtin,
+        &tc,
     );
     json(stream, "200 OK", &json!({ "content": content, "is_error": is_error, "source": source, "engine": engine.name }).to_string());
 }

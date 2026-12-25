@@ -694,6 +694,49 @@ html, body {
   white-space: nowrap;
 }
 
+/* The engine card's tools list (§4.10): one row per exposed tool — name,
+   routing dropdown, override button, current-routing badge. */
+.engine-tools {
+  border-top: 1px solid var(--border);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.engine-tools-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--fg-dim);
+}
+
+.tool-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.t-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono, monospace);
+}
+
+.t-kind {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.t-badge {
+  color: var(--accent);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
 .m-state {
   color: var(--fg-dim);
   font-size: 11px;

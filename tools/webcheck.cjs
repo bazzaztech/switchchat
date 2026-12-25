@@ -217,6 +217,60 @@ async function main() {
   d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
   check("Esc closes", cs("settings-overlay") === "none", cs("settings-overlay"));
 
+  // 4e. Tool routing (§4.10): the tools section configures the builtin
+  // (SearXNG url, fetch cap — machine-level, rides on the tool endpoints);
+  // each engine card lists what the resolver offers *now*, and Override
+  // commits the routing map. Live server: the engines expose fetch_fetch
+  // (llama.cpp's plane, borrowed via siblings where applicable).
+  d.getElementById("gear").click();
+  d.getElementById("set-search-url").value = "http://sxg.test:8080";
+  d.getElementById("set-search-url").dispatchEvent(
+    new w.Event("change", { bubbles: true }),
+  );
+  check(
+    "searxng url persists to settings",
+    w.eval("state.settings.searxng_url") === "http://sxg.test:8080",
+    String(w.eval("state.settings.searxng_url")),
+  );
+  // The cards fill asynchronously (fetchTools per engine).
+  await new Promise((r) => setTimeout(r, 400));
+  const toolRow = d.querySelector(".engine-tools .tool-row");
+  check(
+    "engine cards list the engine's tools",
+    !!toolRow,
+    d.querySelector(".engine-tools")?.innerHTML.slice(0, 120) || "(none)",
+  );
+  if (toolRow) {
+    toolRow.querySelector(".t-kind").value = "fetch";
+    toolRow.querySelector(".t-override").click();
+    await new Promise((r) => setTimeout(r, 60)); // the row re-fills async
+    check(
+      "override commits the routing map",
+      w.eval("(state.settings.tool_overrides || {}).fetch_fetch") === "fetch",
+      JSON.stringify(w.eval("state.settings.tool_overrides || {}")),
+    );
+    check(
+      "the overridden row shows its routing",
+      d.querySelector(".engine-tools .t-badge")?.textContent.includes("fetch") ===
+        true,
+    );
+    // "engine" clears: the dropdown's default option removes the entry.
+    const row2 = d.querySelector(".engine-tools .tool-row");
+    row2.querySelector(".t-kind").value = "";
+    row2.querySelector(".t-override").click();
+    check(
+      "the engine option clears the override",
+      !w.eval("(state.settings.tool_overrides || {}).fetch_fetch"),
+      JSON.stringify(w.eval("state.settings.tool_overrides || {}")),
+    );
+  }
+  // Leave the settings clean for the sections that follow.
+  d.getElementById("set-search-url").value = "";
+  d.getElementById("set-search-url").dispatchEvent(
+    new w.Event("change", { bubbles: true }),
+  );
+  d.getElementById("drawer-close").click();
+
   // 5. Sessions still work (regression floor).
   w.eval(`newSession()`);
   check("session renders in the sidebar", d.querySelectorAll(".session").length === 1);

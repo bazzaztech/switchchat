@@ -534,6 +534,27 @@ the chip (and debugging) can say where a tool ran.
 per-engine `tools` block (§3) overrides the list/execute paths and argument
 key, or turns tools off. A new engine shape is a config edit, not a release.
 
+**User-authored routing (§4.10, the settings drawer).** The engine
+introduces its tools; the owner decides which of them run on switchchat.
+The drawer's tools section configures the builtin (SearXNG url — which
+enables `web_search` — and the fetch cap; both ride on the tool endpoints
+and win over engines.json, which stays the headless default). Each engine
+card lists what the resolver offers *that engine, right now*, with a
+dropdown and an Override button per tool: pick `switchchat search` or
+`switchchat fetch`, click. The map (`{tool_name: kind}`) is **global** —
+the screen is per-engine (discovery), the routing is machine-wide, because
+the same tool name reached via a sibling resolves the same way.
+
+The override is **routing, not substitution**: the plane's definition keeps
+its name, description, and parameters (richer than the builtin's; `url` /
+`query` are the one argument both speak), and execution of the named tool
+moves to the builtin executor — planes skipped for that name. No definition
+swap, no name collision: the map is keyed on the exact name the model
+calls. An override for a tool the engine stopped exposing is inert; a down
+engine lists nothing to override. The `search` option stays disabled until
+a SearXNG url is set — the dependency is visible where the decision is
+made.
+
 **v2 — the MCP host.** The builtin tier sits behind an executor seam; a
 switchchat-side MCP stdio host (spawning arbitrary servers from config, the
 way llama/oMLX do) slots in as one more executor — then *any* MCP server is

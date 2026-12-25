@@ -105,6 +105,14 @@ dots) needs a dialect: the llama.cpp router's inline `status.value`, oMLX's
 of these still lists — its models just stay cold. A `state` block lets any
 engine declare its own.
 
+**Tools** get the same three-tier resolution (engine plane → sibling →
+builtin) — and the settings drawer configures the builtin side: a SearXNG
+url (enables `web_search`), the fetch cap, and a per-tool **override**: each
+engine card lists the tools it exposes, and one click routes a tool's
+*execution* to switchchat's builtin instead of the engine's plane. The
+engine's definition is untouched — only who does the work changes. The url
+and cap ride on the tool requests and win over `engines.json` (§4.10).
+
 The full schema — tool planes, builtin search/fetch, remote engines — is in
 [`docs/design.md`](docs/design.md) §3. An engine that's down, or a file that
 doesn't exist, degrades: the engine shows `○ down`, the rest keeps working.

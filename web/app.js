@@ -746,15 +746,37 @@ function regenerate() {
 /// execute each call via /tool-execute, append the results as role:"tool"
 /// messages, and re-send — capped at 8 rounds; Stop aborts the whole loop.
 const toolsCache = {};
+
+/// The builtin tool config riding on the tool endpoints (§4.10): the
+/// SearXNG URL, the fetch cap, and the user-authored override map. The
+/// request wins over engines.json. The override map routes *execution* —
+/// the engine's definitions stay as they are; the named tool just runs on
+/// switchchat's builtin instead of the engine's plane.
+function toolQuery() {
+  const s = state.settings;
+  const p = new URLSearchParams();
+  const url = (s.searxng_url || "").trim();
+  if (url) p.set("search_url", url);
+  if (s.fetch_max) p.set("fetch_max", String(s.fetch_max));
+  const ov = Object.entries(s.tool_overrides || {}).filter(([, k]) => k);
+  if (ov.length) p.set("overrides", ov.map(([n, k]) => `${n}:${k}`).join(","));
+  const qs = p.toString();
+  return qs ? `?${qs}` : "";
+}
+
 async function fetchTools(engine) {
-  if (toolsCache[engine]) return toolsCache[engine];
+  // Cache key: engine + search URL — the only config the LIST depends on
+  // (overrides route execution; definitions never change).
+  const ck = `${engine}|${(state.settings.searxng_url || "").trim()}`;
+  if (toolsCache[ck]) return toolsCache[ck];
+  const miss = { engine, source: "", tools: [] };
   try {
-    const res = await fetch(`/api/engines/${encodeURIComponent(engine)}/tools`, { headers: authHeaders() });
-    if (!res.ok) return (toolsCache[engine] = []);
+    const res = await fetch(`/api/engines/${encodeURIComponent(engine)}/tools${toolQuery()}`, { headers: authHeaders() });
+    if (!res.ok) return (toolsCache[ck] = miss);
     const v = await res.json();
-    return (toolsCache[engine] = v.tools || []);
+    return (toolsCache[ck] = { engine: v.engine || engine, source: v.source || "", tools: v.tools || [] });
   } catch {
-    return (toolsCache[engine] = []);
+    return (toolsCache[ck] = miss);
   }
 }
 
@@ -791,7 +813,8 @@ async function dispatch(t) {
   streamCtl = ctl;
   setSendStreaming(true);
   const s = state.settings;
-  const tools = await fetchTools(t.engine);
+  const tv = await fetchTools(t.engine);
+  const tools = tv.tools;
   try {
     for (let round = 0; round < 8; round++) {
       const reply = {
@@ -854,7 +877,7 @@ async function dispatch(t) {
         try { args = JSON.parse(call.arguments || "{}"); } catch {}
         let result = { content: "tool failed", is_error: true };
         try {
-          const r = await fetch(`/api/engines/${encodeURIComponent(t.engine)}/tool-execute`, {
+          const r = await fetch(`/api/engines/${encodeURIComponent(t.engine)}/tool-execute${toolQuery()}`, {
             method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" },
             body: JSON.stringify({ tool: call.name, arguments: args }), signal: ctl.signal,
           });
@@ -1704,6 +1727,8 @@ const $setTemp = document.getElementById("set-temp");
 const $setMaxtok = document.getElementById("set-maxtok");
 const $setEffort = document.getElementById("set-effort");
 const $setEngines = document.getElementById("set-engines");
+const $setSearchUrl = document.getElementById("set-search-url");
+const $setFetchMax = document.getElementById("set-fetch-max");
 
 const $setScope = document.getElementById("set-scope");
 
@@ -1717,6 +1742,8 @@ function openDrawer() {
   $setTemp.value = o.temperature ?? s.temperature ?? "";
   $setMaxtok.value = o.max_tokens ?? s.max_tokens ?? "";
   $setEffort.value = o.reasoning_effort ?? s.reasoning_effort ?? "";
+  $setSearchUrl.value = s.searxng_url || "";
+  $setFetchMax.value = s.fetch_max || "";
   renderSetEngines();
   $settings.hidden = false;
 }
@@ -1760,14 +1787,77 @@ function renderSetEngines() {
       html += `<button class="op-btn" data-op="${op}" data-engine="${esc(e.name)}" data-model="${esc(m.id)}">${op}</button>`;
       html += `</div>`;
     }
-    html += `</div></div>`;
+    html += `</div>`;
+    // Tools: what the resolver offers this engine *right now* (definitions
+    // + source), filled asynchronously below. The user authors the routing:
+    // pick a tool, choose the builtin, click override.
+    html += `<div class="engine-tools" data-tools="${esc(e.name)}"></div>`;
+    html += `</div>`;
   }
   $setEngines.innerHTML = html;
+  for (const e of catalog.engines) fillEngineTools(e.name);
+}
+
+/// Fill one engine card's tools list. The screen is per-engine (discovery:
+/// this engine's tools, as they resolve today); the override map it writes
+/// is global (routing: keyed on the tool name, applied wherever that name
+/// appears — the same tool reached via a sibling resolves the same way).
+/// A down engine shows nothing to override, and an override for a tool the
+/// engine stopped exposing is inert — both degrade to no-ops.
+async function fillEngineTools(name) {
+  const box = document.querySelector(`.engine-tools[data-tools="${name}"]`);
+  if (!box) return;
+  const v = await fetchTools(name);
+  // The drawer may have re-rendered (or closed) while we fetched.
+  if (!box.isConnected) return;
+  const tools = v.tools || [];
+  if (!tools.length) {
+    box.innerHTML = `<span class="drawer-note">no tools exposed</span>`;
+    return;
+  }
+  const ovr = state.settings.tool_overrides || {};
+  const searchOn = !!(state.settings.searxng_url || "").trim();
+  box.innerHTML =
+    `<div class="engine-tools-label">tools${v.source ? ` · via ${esc(v.source)}` : ""}</div>` +
+    tools
+      .map((t) => {
+        const fname = t.function?.name || "?";
+        const desc = t.function?.description || "";
+        const cur = ovr[fname] || "";
+        return `<div class="tool-row">
+        <span class="t-name" title="${esc(desc)}">${esc(fname)}</span>
+        <select class="t-kind" data-tool="${esc(fname)}">
+          <option value="">engine</option>
+          <option value="search"${searchOn ? "" : " disabled"}>switchchat search</option>
+          <option value="fetch">switchchat fetch</option>
+        </select>
+        <button class="op-btn t-override" data-tool="${esc(fname)}" data-engine="${esc(name)}">${cur ? "update" : "override"}</button>
+        ${cur ? `<span class="t-badge">→ ${esc(cur)}</span>` : ""}
+      </div>`;
+      })
+      .join("");
+  box.querySelectorAll(".t-kind").forEach((sel) => {
+    sel.value = ovr[sel.dataset.tool] || "";
+  });
 }
 
 // Delegated: cards rebuild on every poll, so the listener lives on the
-// container, not on buttons that come and go.
+// container, not on buttons that come and go. Two jobs: engine ops
+// (data-op) and the user-authored tool routing (§4.10) — the dropdown picks
+// the builtin kind, the click commits it. "engine" clears the override.
 $setEngines.addEventListener("click", (e) => {
+  const ovrBtn = e.target.closest(".t-override");
+  if (ovrBtn) {
+    const tool = ovrBtn.dataset.tool;
+    const kind = ovrBtn.closest(".tool-row").querySelector(".t-kind").value;
+    const ovr = { ...(state.settings.tool_overrides || {}) };
+    if (kind) ovr[tool] = kind;
+    else delete ovr[tool];
+    state.settings.tool_overrides = ovr;
+    persistSettings();
+    fillEngineTools(ovrBtn.dataset.engine);
+    return;
+  }
   const btn = e.target.closest("[data-op]");
   if (!btn || engineOp) return;
   const { op, engine, model, key } = btn.dataset;
@@ -1847,6 +1937,19 @@ $setSystem.onchange = () => saveParam("system_prompt", $setSystem.value);
 $setTemp.onchange = () => saveParam("temperature", $setTemp.value);
 $setMaxtok.onchange = () => saveParam("max_tokens", $setMaxtok.value);
 $setEffort.onchange = () => saveParam("reasoning_effort", $setEffort.value);
+// Tool config is machine-level, not per-thread: it rides on the tool
+// endpoints, which any thread's dispatch hits. A changed SearXNG URL also
+// re-enables (or disables) the search option on every open card.
+$setSearchUrl.onchange = () => {
+  state.settings.searxng_url = $setSearchUrl.value.trim();
+  persistSettings();
+  for (const e of catalog?.engines || []) fillEngineTools(e.name);
+};
+$setFetchMax.onchange = () => {
+  const n = parseInt($setFetchMax.value, 10);
+  state.settings.fetch_max = Number.isFinite(n) && n > 0 ? n : null;
+  persistSettings();
+};
 
 // ── export / import ──────────────────────────────────────────────────────
 function download(name, text, type) {
