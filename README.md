@@ -1,4 +1,4 @@
-# Switchchat
+# <img src="web/switchchat.png" alt="" width="40" valign="middle"> Switchchat
 
 One chat UI for every local inference engine.
 
