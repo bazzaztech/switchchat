@@ -22,6 +22,10 @@ plugins, no upsell.
 > [`TODO.md`](TODO.md) is the status ledger; [`docs/design.md`](docs/design.md)
 > is the specification.
 
+![The web UI — engine picker, session, and a streamed reply with its thinking block](docs/screenshot-web.png)
+
+![The TUI cockpit — engine and model state, and the operation log](docs/screenshot-tui.png)
+
 ## Install
 
 ```bash
