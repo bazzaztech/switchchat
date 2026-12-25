@@ -1,0 +1,43 @@
+{
+  "listen": "0.0.0.0",
+  "port": 8083,
+  "token_file": "~/.config/switchchat/token",
+  "api_key_file": "~/.config/switchchat/api-key",
+  "tools": {
+    "builtin": {
+      "search": { "searxng_url": "http://192.168.1.252:8080" },
+      "fetch": { "max_length": 20000 }
+    }
+  },
+  "engines": [
+    {
+      "name": "LLAMA.CPP",
+      "short": "LLAMA",
+      "host": "localhost",
+      "port": 8080,
+      "models": "api",
+      "service": { "launchd": "com.local.llama-server", "systemd": "llama-server" },
+      "log": "~/logs/llama-server.log"
+    },
+    {
+      "name": "OMLX",
+      "short": "oMLX",
+      "host": "localhost",
+      "port": 8081,
+      "models": "api"
+    },
+    {
+      "name": "SPLASH",
+      "short": "SPLASH",
+      "host": "192.168.1.50",
+      "port": 8082,
+      "models": {
+        "file": "~/splash-models.json",
+        "current_key_file": "~/.config/switchchat/splash-model"
+      },
+      "service": { "launchd": "com.local.splash-server" },
+      "post_swap": ["echo swapped"],
+      "tools": false
+    }
+  ]
+}

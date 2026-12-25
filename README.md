@@ -30,8 +30,37 @@ cargo build --release
 ```
 
 On first run a shared token is generated at `~/.config/switchchat/token`
-(printed to stdout); the browser asks for it once. Edit `engines.json` for
-your engines. `make release` builds the host binary; see `TODO.md` 4.4.
+(printed to stdout); the browser asks for it once. `make release` builds the
+host binary; see `TODO.md` 4.4.
+
+## Configuration
+
+One block per inference engine in `~/.config/switchchat/engines.json`. The
+repo's `engines.json` is the minimal example — copy it and edit:
+
+```bash
+mkdir -p ~/.config/switchchat
+cp engines.json ~/.config/switchchat/engines.json
+```
+
+Precedence: `--config` > `$SWITCHCHAT_CONFIG` > `~/.config/switchchat/engines.json`
+> `./engines.json` — the machine config wins over a checkout's copy, so a clone
+never shadows your engines.
+
+| Field | Meaning |
+|---|---|
+| `name` / `short` | display name / picker abbreviation |
+| `host` / `port` | engine address — `localhost` ⇒ start/stop controls on; a LAN host ⇒ chat + status only |
+| `models` | `"api"` = discover via `/v1/models`; or `{file, current_key_file}` for a registry-driven engine |
+| `service` | optional `launchd` / `systemd` unit labels for the controls |
+| `log` | optional engine log path (surfaced in errors and status) |
+| `post_swap` | optional commands run after a successful model swap |
+| `api_key_file` | optional — first line is the engine API key (server-side) |
+| `token_file` | optional — shared LAN token, generated on first run |
+
+The full schema — tool planes, builtin search/fetch, remote engines — is in
+[`docs/design.md`](docs/design.md) §3. An engine that's down, or a file that
+doesn't exist, degrades: the engine shows `○ down`, the rest keeps working.
 
 ## License
 

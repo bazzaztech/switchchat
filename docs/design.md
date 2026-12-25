@@ -144,8 +144,13 @@ can't drift far.
 
 ## 3. Configuration: `engines.json`
 
-The source of truth for engines. Both the TUI and the web read it. Location:
-`~/.config/switchchat/engines.json`, overridable by `--config` or `$SWITCHCHAT_CONFIG`.
+The source of truth for engines. Both the TUI and the web read it. Precedence:
+`--config` > `$SWITCHCHAT_CONFIG` > `~/.config/switchchat/engines.json` >
+`./engines.json` — first existing wins. The machine config comes before the
+repo copy on purpose: engines are a property of the machine, not of the
+checkout, so a clone's `engines.json` (the bundled minimal example) never
+shadows the operator's `~/.config` one. A miss with no explicit path reports
+the paths tried and the one-line recipe instead of a bare IO error.
 
 ```jsonc
 {

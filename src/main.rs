@@ -28,6 +28,22 @@ fn main() {
         Ok(c) => c,
         Err(e) => {
             eprintln!("switchchat: {e}");
+            // No explicit path and no env override: nothing was pointed at a
+            // file that failed — no config exists anywhere. Say where one is
+            // expected instead of leaking a bare IO error (under launchd
+            // KeepAlive that error is a respawn loop in a log nobody reads).
+            if config_path.is_none() && std::env::var("SWITCHCHAT_CONFIG").is_err() {
+                eprintln!("\nno engines.json found — looked in:");
+                for p in config::Config::candidate_paths(None) {
+                    eprintln!("  · {}", p.display());
+                }
+                eprintln!(
+                    "\nstart with the bundled example (one engine is enough):\n\
+                     \x20 mkdir -p ~/.config/switchchat && \
+                     cp /path/to/switchchat/engines.json ~/.config/switchchat/engines.json\n\
+                     then edit it — the schema is documented in docs/design.md §3."
+                );
+            }
             std::process::exit(1);
         }
     };

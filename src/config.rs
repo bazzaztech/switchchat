@@ -1,8 +1,11 @@
 //! Configuration: `engines.json`, the API key file, and the shared token.
 //!
-//! `engines.json` is the source of truth for engines (design.md §3). Path
-//! resolution: `--config` > `$SWITCHCHAT_CONFIG` > `./engines.json` >
-//! `~/.config/switchchat/engines.json`.
+//! `engines.json` is the source of truth for engines (design.md §3).
+//! Precedence: `--config` > `$SWITCHCHAT_CONFIG` >
+//! `~/.config/switchchat/engines.json` > `./engines.json`. The machine config
+//! comes before the repo copy on purpose: engines are a property of the
+//! machine, not of the checkout — a cloned repo's `engines.json` (the bundled
+//! example) must never shadow the operator's `~/.config` one.
 
 use std::path::{Path, PathBuf};
 
@@ -153,8 +156,27 @@ pub fn expand_tilde(p: &str) -> PathBuf {
 }
 
 impl Config {
-    /// Resolve the config path: explicit > `$SWITCHCHAT_CONFIG` > `./engines.json`
-    /// > `~/.config/switchchat/engines.json`.
+    /// Every path considered, in precedence order. With an explicit path or
+    /// `$SWITCHCHAT_CONFIG` that single path is the only candidate (an explicit
+    /// miss is an error worth reporting, not something to fall through).
+    pub fn candidate_paths(explicit: Option<&Path>) -> Vec<PathBuf> {
+        if let Some(p) = explicit {
+            return vec![p.to_path_buf()];
+        }
+        if let Ok(p) = std::env::var("SWITCHCHAT_CONFIG") {
+            return vec![expand_tilde(&p)];
+        }
+        vec![
+            expand_tilde("~/.config/switchchat/engines.json"),
+            PathBuf::from("engines.json"),
+        ]
+    }
+
+    /// Resolve the config path: explicit > `$SWITCHCHAT_CONFIG` >
+    /// `~/.config/switchchat/engines.json` > `./engines.json`. An explicit or
+    /// env path is the answer whether or not it exists (the caller reports the
+    /// miss, naming the file); otherwise first existing wins, defaulting to
+    /// the home path — what a missing config reports on.
     pub fn resolve_path(explicit: Option<&Path>) -> PathBuf {
         if let Some(p) = explicit {
             return p.to_path_buf();
@@ -162,11 +184,15 @@ impl Config {
         if let Ok(p) = std::env::var("SWITCHCHAT_CONFIG") {
             return expand_tilde(&p);
         }
-        let cwd = PathBuf::from("engines.json");
-        if cwd.exists() {
-            return cwd;
+        let home = expand_tilde("~/.config/switchchat/engines.json");
+        if home.exists() {
+            return home;
         }
-        expand_tilde("~/.config/switchchat/engines.json")
+        let repo = PathBuf::from("engines.json");
+        if repo.exists() {
+            return repo;
+        }
+        home
     }
 
     /// Parse a config from a JSON file.
@@ -254,8 +280,11 @@ mod tests {
     use std::collections::HashMap;
 
     fn real_config() -> Config {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("engines.json");
-        Config::from_path(&path).expect("engines.json parses")
+        // The full-schema fixture, not the repo-root example: the tests assert
+        // the schema (registry sources, service labels, remote engines, tool
+        // planes), and the root engines.json is now the shipped minimal example.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/engines.json");
+        Config::from_path(&path).expect("fixture parses")
     }
 
     fn by_name(cfg: &Config) -> HashMap<&str, &Engine> {
@@ -283,14 +312,18 @@ mod tests {
             llama.service.launchd.as_deref(),
             Some("com.local.llama-server")
         );
+        assert_eq!(llama.service.systemd.as_deref(), Some("llama-server"));
         assert!(llama.is_local());
 
+        // SPLASH is a remote registry-driven engine: chat + status only.
         let splash = e["SPLASH"];
         assert_eq!(splash.port, 8082);
+        assert!(!splash.is_local());
         assert_eq!(
             splash.service.launchd.as_deref(),
             Some("com.local.splash-server")
         );
+        assert!(matches!(splash.tools, Some(EngineTools::Off(false))));
     }
 
     #[test]
@@ -304,14 +337,24 @@ mod tests {
                 file,
                 current_key_file,
             } => {
-                assert_eq!(file, "~/ai/scripts/splash-models.json");
+                assert_eq!(file, "~/splash-models.json");
                 assert_eq!(
                     current_key_file.as_deref(),
-                    Some("~/.config/llama/splash-model")
+                    Some("~/.config/switchchat/splash-model")
                 );
             }
             other => panic!("expected Registry, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn machine_config_wins_over_repo_example() {
+        // No explicit path / env: the machine config is tried first, the
+        // repo-root example last — a clone must not shadow ~/.config.
+        let paths = Config::candidate_paths(None);
+        assert_eq!(paths.len(), 2);
+        assert!(paths[0].ends_with(".config/switchchat/engines.json"));
+        assert_eq!(paths[1], PathBuf::from("engines.json"));
     }
 
     #[test]

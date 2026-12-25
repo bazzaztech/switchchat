@@ -807,8 +807,14 @@ mod tests {
         stream.read_to_string(&mut raw).unwrap(); // clean EOF — that's the bug
 
         let (_head, body) = raw.split_once("\r\n\r\n").unwrap();
-        assert!(body.contains("half ") && body.contains("a thought"), "body: {body}");
-        assert!(!body.contains("[DONE]"), "the cut stream must not end in [DONE]");
+        assert!(
+            body.contains("half ") && body.contains("a thought"),
+            "body: {body}"
+        );
+        assert!(
+            !body.contains("[DONE]"),
+            "the cut stream must not end in [DONE]"
+        );
         assert!(relays_drain(), "relay never noticed the dead engine");
     }
 

@@ -441,13 +441,13 @@ mod tests {
     }
 
     /// Live sanity check (needs running engines): probe the configured engines
-    /// and print their status. Run with:
+    /// and print their status. Resolves the config the normal way (machine
+    /// config first, repo example last). Run with:
     /// `cargo test -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn live_probe() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("engines.json");
-        let cfg = Config::from_path(&path).expect("engines.json parses");
+        let cfg = Config::load(None).expect("a resolvable engines.json");
         let statuses = probe_all(&cfg);
         for (engine, status) in cfg.engines.iter().zip(&statuses) {
             println!("{} :{}  up={}", engine.name, engine.port, status.up);
