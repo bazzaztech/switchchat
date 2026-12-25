@@ -552,14 +552,23 @@ free — both tool endpoints already name the engine, so the map arrives
 pre-scoped in the query and the server needs no knowledge of it.
 
 **"engine" on a builtin name is the off switch.** The dropdown on any row
-answers one question — *who does this tool, on this engine?* — and for the
-merged builtin rows the options are `[engine | switchchat <kind>]`. Select
-`engine` and you've said *the engine does it*: where the engine has such a
-tool (a plane's own `web_search`, say), it stays and routes there; where it
-has none, the tool leaves the list. Per-engine control of the armed search
-— suppressed on one engine, armed on the rest — through the same map as
-everything else. The tools list cache keys on the whole query, because the
-list now depends on it.
+answers one question — *who does this tool, on this engine?* — and its
+options come from the **tool's own schema, not its name**: a `url`
+parameter makes builtin fetch a valid destination, a `query` parameter
+makes builtin search one. A tool with neither has nothing to route to and
+gets no dropdown. (The name heuristic — "which plane tool *is* the search
+one?" — would be the heuristic we killed in the design round; the
+parameters are the schema the model actually sends.) Builtin rows
+(switchchat's own names) know their kind and offer `[off | switchchat
+<kind>]` — *off* because the engine's side of the row is empty today;
+where a plane eventually exposes the tool, the row is a plane row and
+*engine* is real again. Select *off* (the map value stays `engine`: *the
+engine's side does it*) and you've said *the engine does web_search here*:
+where the engine has such a tool (a plane's own `web_search`, say), it
+stays and routes there; where it has none, the tool leaves the list.
+Per-engine control of the armed search — suppressed on one engine, armed
+on the rest — through the same map as everything else. The tools list
+cache keys on the whole query, because the list now depends on it.
 
 **The floor: armed search joins every list.** Routing alone leaves a gap —
 the override map routes tools the engine *exposes*, and an engine that

@@ -260,6 +260,28 @@ async function main() {
     "the armed search row is a control, not a badge",
     !!wsRow?.querySelector(".t-kind"),
   );
+  // The options come from the tool's schema, not its name: the fetch tool
+  // offers fetch (it has a `url` parameter), never search.
+  const fetchRow = [...d.querySelectorAll(".engine-tools .tool-row")].find(
+    (r) => r.querySelector(".t-name")?.textContent === "fetch_fetch",
+  );
+  const fetchKinds = fetchRow
+    ? [...fetchRow.querySelectorAll("option")].map((o) => o.value)
+    : [];
+  check(
+    "the fetch row offers fetch, not search",
+    fetchKinds.includes("fetch") && !fetchKinds.includes("search"),
+    fetchKinds.join(","),
+  );
+  // The borrowed card names its source: SPLASH/OMLX tools belong to
+  // llama.cpp's plane, so their label says so.
+  check(
+    "the borrowed card names its source",
+    [...d.querySelectorAll(".engine-tools-label")].some((n) =>
+      /from\s+\S/.test(n.textContent),
+    ),
+    [...d.querySelectorAll(".engine-tools-label")].map((n) => n.textContent).join(" | "),
+  );
   if (wsRow) {
     const wsSel = wsRow.querySelector(".t-kind");
     wsSel.value = "engine";

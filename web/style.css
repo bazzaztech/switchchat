@@ -737,6 +737,12 @@ html, body {
   flex-shrink: 0;
 }
 
+.t-engine-only {
+  color: var(--fg-dim);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
 .m-state {
   color: var(--fg-dim);
   font-size: 11px;

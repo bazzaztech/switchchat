@@ -318,11 +318,18 @@ fn tools_list(stream: &mut TcpStream, cfg: &Config, name: &str, query: &str) {
         return;
     };
     let tc = tool_config_from_query(query);
-    let (defs, source) = crate::tools::list_tools(cfg, engine, &crate::tools::RealHttp, &tc);
+    let (defs, source, source_engine) =
+        crate::tools::list_tools(cfg, engine, &crate::tools::RealHttp, &tc);
     json(
         stream,
         "200 OK",
-        &json!({ "engine": engine.name, "source": source, "tools": defs }).to_string(),
+        &json!({
+            "engine": engine.name,
+            "source": source,
+            "source_engine": source_engine,
+            "tools": defs,
+        })
+        .to_string(),
     );
 }
 

@@ -328,14 +328,18 @@ pub fn list_tools<H: Http>(
     engine: &Engine,
     http: &H,
     tc: &ToolConfig,
-) -> (Vec<Value>, Source) {
+) -> (Vec<Value>, Source, Option<String>) {
     if engine.tools.as_ref().is_some_and(|t| t.is_off()) {
-        return (Vec::new(), SRC_BUILTIN);
+        return (Vec::new(), SRC_BUILTIN, None);
     }
     let key = cfg.api_key().ok().flatten();
     // Tier 1: the engine itself.
     if let Some(defs) = plane_list(cfg, engine, http, &key, SRC_ENGINE) {
-        return (with_builtin_search(defs, cfg, tc), SRC_ENGINE);
+        return (
+            with_builtin_search(defs, cfg, tc),
+            SRC_ENGINE,
+            Some(engine.name.clone()),
+        );
     }
     // Tier 2: siblings in config order.
     for sib in &cfg.engines {
@@ -343,7 +347,11 @@ pub fn list_tools<H: Http>(
             continue;
         }
         if let Some(defs) = plane_list(cfg, sib, http, &key, SRC_SIBLING) {
-            return (with_builtin_search(defs, cfg, tc), SRC_SIBLING);
+            return (
+                with_builtin_search(defs, cfg, tc),
+                SRC_SIBLING,
+                Some(sib.name.clone()),
+            );
         }
     }
     // Tier 3: builtin. The list is the only place `tc` touches here — the
@@ -355,7 +363,7 @@ pub fn list_tools<H: Http>(
         let n = d["function"]["name"].as_str().unwrap_or("");
         tc.override_kind(n) != Some("engine")
     });
-    (defs, SRC_BUILTIN)
+    (defs, SRC_BUILTIN, None)
 }
 
 /// The floor (§4.10): a plane's list gains the builtin's `web_search`
@@ -626,7 +634,7 @@ mod tests {
             "http://127.0.0.1:8082/tools".into(),
             json!([{ "tool": "t", "definition": { "type": "function" } }]),
         );
-        let (defs, src) = list_tools(&c, &splash, &http, &ToolConfig::default());
+        let (defs, src, _) = list_tools(&c, &splash, &http, &ToolConfig::default());
         assert_eq!(src, SRC_ENGINE);
         assert_eq!(defs.len(), 1);
         // SPLASH down (no /tools), LLAMA sibling answers via oMLX shape.
@@ -635,11 +643,11 @@ mod tests {
             "http://127.0.0.1:8080/v1/mcp/tools".into(),
             json!({ "tools": [{ "name": "mcp_search", "parameters": {} }] }),
         );
-        let (defs, src) = list_tools(&c, &splash, &http2, &ToolConfig::default());
+        let (defs, src, _) = list_tools(&c, &splash, &http2, &ToolConfig::default());
         assert_eq!(src, SRC_SIBLING);
         assert_eq!(defs[0]["function"]["name"], "mcp_search");
         // Nobody answers → builtin.
-        let (defs, src) = list_tools(&c, &splash, &FakeHttp::new(), &ToolConfig::default());
+        let (defs, src, _) = list_tools(&c, &splash, &FakeHttp::new(), &ToolConfig::default());
         assert_eq!(src, SRC_BUILTIN);
         assert!(defs.iter().any(|d| d["function"]["name"] == "web_fetch"));
     }
@@ -716,14 +724,14 @@ mod tests {
             overrides: vec![("web_search".into(), "engine".into())],
             ..Default::default()
         };
-        let (defs, _) = list_tools(&c, &llama, &http, &tc);
+        let (defs, _, _) = list_tools(&c, &llama, &http, &tc);
         let names: Vec<&str> = defs
             .iter()
             .map(|d| d["function"]["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, ["fetch_fetch"], "suppressed — the merge skipped");
         // Tier 3: no plane at all, suppressed → fetch stays, search leaves.
-        let (defs, src) = list_tools(&c, &llama, &FakeHttp::new(), &tc);
+        let (defs, src, _) = list_tools(&c, &llama, &FakeHttp::new(), &tc);
         assert_eq!(src, SRC_BUILTIN);
         let names: Vec<&str> = defs
             .iter()
@@ -747,7 +755,7 @@ mod tests {
             search_url: Some("http://sxg:8080".into()),
             ..Default::default()
         };
-        let (defs, src) = list_tools(&c, &llama, &http, &tc);
+        let (defs, src, _) = list_tools(&c, &llama, &http, &tc);
         assert_eq!(src, SRC_ENGINE);
         let names: Vec<&str> = defs
             .iter()
@@ -755,7 +763,7 @@ mod tests {
             .collect();
         assert_eq!(names, ["fetch_fetch", "web_search"]);
         // Not armed → the plane's list alone.
-        let (defs, _) = list_tools(&c, &llama, &http, &ToolConfig::default());
+        let (defs, _, _) = list_tools(&c, &llama, &http, &ToolConfig::default());
         assert_eq!(defs.len(), 1);
         // The plane already exposes web_search → it introduces itself, no
         // duplicate appended.
@@ -767,7 +775,7 @@ mod tests {
                 { "tool": "web_search", "definition": { "type": "function", "function": { "name": "web_search" } } }
             ]),
         );
-        let (defs, _) = list_tools(&c, &llama, &http2, &tc);
+        let (defs, _, _) = list_tools(&c, &llama, &http2, &tc);
         assert_eq!(
             defs.iter()
                 .filter(|d| d["function"]["name"] == "web_search")
@@ -833,7 +841,7 @@ mod tests {
     fn tier3_search_is_gated_on_the_request_url() {
         let llama = engine("LLAMA", 8080);
         let c = cfg(vec![llama.clone()]);
-        let (defs, _) = list_tools(&c, &llama, &FakeHttp::new(), &ToolConfig::default());
+        let (defs, _, _) = list_tools(&c, &llama, &FakeHttp::new(), &ToolConfig::default());
         assert!(
             !defs.iter().any(|d| d["function"]["name"] == "web_search"),
             "no url anywhere — search stays off"
@@ -842,7 +850,7 @@ mod tests {
             search_url: Some("http://sxg:8080".into()),
             ..Default::default()
         };
-        let (defs, _) = list_tools(&c, &llama, &FakeHttp::new(), &tc);
+        let (defs, _, _) = list_tools(&c, &llama, &FakeHttp::new(), &tc);
         assert!(defs.iter().any(|d| d["function"]["name"] == "web_search"));
     }
 

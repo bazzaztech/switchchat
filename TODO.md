@@ -217,6 +217,12 @@
   - **deps:** 4.18
   - **✓ 2026-06-12** — `with_builtin_search` skips on `web_search:"engine"`; tier 3 retains against any builtin-name suppression; builtin rows render the dropdown (default = their kind); `toolQuery(engine)` in the cache key. 1 new Rust test (merged + tier-3 suppression). design.md §4.10 records the off switch.
 
+- [x] **4.20 · the dropdown knows the tool**
+  - **Do:** the owner: "why is it titled 'tools · via sibling'? why not just tools?" + "why does the web_fetch dropdown have switchchat search? why is there an 'engine' option if engine does not expose that tool? feel like you have not thought this thru." Right — the dropdown was **generic** (same three options on every row), never derived from what the row *is*. Two nonsensical cases: `fetch_fetch` offering "switchchat search" (a fetch tool's args carry `url`, not `query` — selecting it routes to `builtin.search("")`, garbage), and the builtin `web_search` row offering "engine" when the engine has no web_search (really the off switch wearing an engine label). The label said "via sibling" — the half-informative version (which sibling?).
+  - **Done when:** options derive from the tool's schema — `url` param ⇒ fetch option, `query` param ⇒ search option, neither ⇒ no dropdown; builtin rows `[off | switchchat <kind>]` (off = the engine's side, empty today); the label names the borrowed source (*tools · from LLAMA.CPP*), plain *tools* when the card's own; webcheck proves the fetch row offers fetch only.
+  - **deps:** 4.19
+  - **✓ 2026-06-12** — `list_tools` returns `(defs, source, source_engine)` (the server reports whose plane answered); the row control is built from `parameters.properties`; builtin rows label the suppress option *off* (map value stays `engine`); label reads *from X* for siblings. 2 new webcheck checks (fetch row's options, borrowed label). design.md §4.10 records the schema-driven options.
+
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.

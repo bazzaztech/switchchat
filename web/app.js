@@ -773,12 +773,17 @@ async function fetchTools(engine) {
   // "engine" option on a builtin name).
   const ck = `${engine}|${toolQuery(engine)}`;
   if (toolsCache[ck]) return toolsCache[ck];
-  const miss = { engine, source: "", tools: [] };
+  const miss = { engine, source: "", source_engine: null, tools: [] };
   try {
     const res = await fetch(`/api/engines/${encodeURIComponent(engine)}/tools${toolQuery(engine)}`, { headers: authHeaders() });
     if (!res.ok) return (toolsCache[ck] = miss);
     const v = await res.json();
-    return (toolsCache[ck] = { engine: v.engine || engine, source: v.source || "", tools: v.tools || [] });
+    return (toolsCache[ck] = {
+      engine: v.engine || engine,
+      source: v.source || "",
+      source_engine: v.source_engine || null,
+      tools: v.tools || [],
+    });
   } catch {
     return (toolsCache[ck] = miss);
   }
@@ -1822,34 +1827,48 @@ async function fillEngineTools(name) {
     return;
   }
   const ovr = state.settings.tool_overrides?.[name] || {};
+  const searchOn = !!(state.settings.searxng_url || "").trim();
   box.innerHTML =
-    `<div class="engine-tools-label">tools${v.source ? ` · via ${esc(v.source)}` : ""}</div>` +
+    // The label names the source when the list is borrowed — the card's
+    // tools belong to another engine's plane; "from LLAMA.CPP" says whose
+    // uptime governs this list. The card's own engine (or the builtin
+    // floor): plain "tools".
+    `<div class="engine-tools-label">tools${
+      v.source === "sibling" && v.source_engine ? ` · from ${esc(v.source_engine)}` : ""
+    }</div>` +
     tools
       .map((t) => {
         const fname = t.function?.name || "?";
         const desc = t.function?.description || "";
-        // The merged builtin (web_search, armed by the SearXNG url) is
-        // switchchat's — but the row still carries the dropdown, because
-        // "engine" is the per-engine off switch: *the engine does this
-        // tool here*, and where the engine has no such tool, that means
-        // the tool leaves the list. A plane that exposes its own search
-        // dedups before the merge, so a builtin-named row is always the
-        // builtin's; the dropdown offers its own kind plus engine.
+        // The options come from the tool's own schema, not its name: a
+        // `url` parameter means builtin fetch can do this tool; a `query`
+        // parameter means builtin search can. A tool with neither has
+        // nothing to route to — no dropdown. Builtin rows (switchchat's
+        // own names) know their kind, and their "engine" option is the
+        // off switch: the engine's side of the row, empty where the
+        // engine exposes no such tool (a plane that later exposes its own
+        // search turns the row into a plane row, and "engine" is real).
         const builtin = fname === "web_search" || fname === "web_fetch";
-        const kind = fname === "web_fetch" ? "fetch" : "search";
-        const sel = builtin
-          ? `<select class="t-kind" data-tool="${esc(fname)}">
-          <option value="engine">engine</option>
+        const params = t.function?.parameters?.properties || {};
+        let control;
+        if (builtin) {
+          const kind = fname === "web_fetch" ? "fetch" : "search";
+          control = `<select class="t-kind" data-tool="${esc(fname)}">
+          <option value="engine">off</option>
           <option value="${kind}">switchchat ${kind}</option>
-        </select>`
-          : `<select class="t-kind" data-tool="${esc(fname)}">
-          <option value="">engine</option>
-          <option value="search"${(state.settings.searxng_url || "").trim() ? "" : " disabled"}>switchchat search</option>
-          <option value="fetch">switchchat fetch</option>
         </select>`;
+        } else if ("url" in params || "query" in params) {
+          control = `<select class="t-kind" data-tool="${esc(fname)}">
+          <option value="">engine</option>
+          ${"url" in params ? `<option value="fetch">switchchat fetch</option>` : ""}
+          ${"query" in params ? `<option value="search"${searchOn ? "" : " disabled"}>switchchat search</option>` : ""}
+        </select>`;
+        } else {
+          control = `<span class="t-engine-only">engine</span>`;
+        }
         return `<div class="tool-row">
         <span class="t-name" title="${esc(desc)}">${esc(fname)}</span>
-        ${sel}
+        ${control}
       </div>`;
       })
       .join("");
