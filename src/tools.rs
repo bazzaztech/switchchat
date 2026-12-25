@@ -347,11 +347,15 @@ pub fn list_tools<H: Http>(
         }
     }
     // Tier 3: builtin. The list is the only place `tc` touches here — the
-    // override map routes *execution*; definitions are untouched.
-    (
-        builtin_definitions(effective_search_url(cfg, tc).as_deref()),
-        SRC_BUILTIN,
-    )
+    // override map routes *execution*; definitions are untouched. One
+    // exception: "engine" on a builtin name means "the engine does it" —
+    // and tier 3 has no engine tools, so the name leaves the list.
+    let mut defs = builtin_definitions(effective_search_url(cfg, tc).as_deref());
+    defs.retain(|d| {
+        let n = d["function"]["name"].as_str().unwrap_or("");
+        tc.override_kind(n) != Some("engine")
+    });
+    (defs, SRC_BUILTIN)
 }
 
 /// The floor (§4.10): a plane's list gains the builtin's `web_search`
@@ -363,10 +367,18 @@ pub fn list_tools<H: Http>(
 /// dark-plane floor, because merging it would put two fetches on every
 /// plane'd machine; the one who wants builtin fetch routes an existing
 /// tool instead.
+///
+/// "engine" on `web_search` suppresses the merge: the user said *the
+/// engine does web_search here* — and where the engine has no search,
+/// that means the tool leaves the list. Per-engine control of the armed
+/// search, through the same map as everything else.
 fn with_builtin_search(defs: Vec<Value>, cfg: &Config, tc: &ToolConfig) -> Vec<Value> {
     let Some(url) = effective_search_url(cfg, tc) else {
         return defs;
     };
+    if tc.override_kind("web_search") == Some("engine") {
+        return defs;
+    }
     let has_search = defs.iter().any(|d| d["function"]["name"] == "web_search");
     if has_search {
         return defs;
@@ -685,6 +697,39 @@ mod tests {
         assert_eq!(src, SRC_ENGINE);
         // The builtin never got a chance to say "unknown tool".
         assert!(!content.contains("unknown tool"));
+    }
+
+    #[test]
+    fn engine_option_suppresses_the_armed_search() {
+        // "engine" on web_search = the engine does it. Merged path: the
+        // builtin's doesn't join. Tier-3 path: with no engine tools behind
+        // the word, the name leaves the list entirely — fetch stays.
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let mut http = FakeHttp::new();
+        http.gets.insert(
+            "http://127.0.0.1:8080/tools".into(),
+            json!([{ "tool": "fetch_fetch", "definition": { "type": "function", "function": { "name": "fetch_fetch" } } }]),
+        );
+        let tc = ToolConfig {
+            search_url: Some("http://sxg:8080".into()),
+            overrides: vec![("web_search".into(), "engine".into())],
+            ..Default::default()
+        };
+        let (defs, _) = list_tools(&c, &llama, &http, &tc);
+        let names: Vec<&str> = defs
+            .iter()
+            .map(|d| d["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["fetch_fetch"], "suppressed — the merge skipped");
+        // Tier 3: no plane at all, suppressed → fetch stays, search leaves.
+        let (defs, src) = list_tools(&c, &llama, &FakeHttp::new(), &tc);
+        assert_eq!(src, SRC_BUILTIN);
+        let names: Vec<&str> = defs
+            .iter()
+            .map(|d| d["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["web_fetch"], "tier 3 keeps fetch, drops search");
     }
 
     #[test]

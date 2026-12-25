@@ -249,6 +249,32 @@ async function main() {
     ),
     [...d.querySelectorAll(".engine-tools .t-name")].map((n) => n.textContent).join(","),
   );
+  // The builtin row carries the dropdown — "engine" is the per-engine off
+  // switch: the engine does web_search here, and where it has no search,
+  // the tool leaves the list.
+  const eng2 = toolRow?.closest(".engine-tools")?.dataset.tools || "LLAMA.CPP";
+  const wsRow = [...d.querySelectorAll(".engine-tools .tool-row")].find(
+    (r) => r.querySelector(".t-name")?.textContent === "web_search",
+  );
+  check(
+    "the armed search row is a control, not a badge",
+    !!wsRow?.querySelector(".t-kind"),
+  );
+  if (wsRow) {
+    const wsSel = wsRow.querySelector(".t-kind");
+    wsSel.value = "engine";
+    wsSel.dispatchEvent(new w.Event("change", { bubbles: true }));
+    const after = await w.eval(`fetchTools(${JSON.stringify(eng2)})`);
+    check(
+      "the engine option suppresses the armed search",
+      !after.tools.some((t) => t.function.name === "web_search"),
+      after.tools.map((t) => t.function.name).join(","),
+    );
+    // Restore for the sections that follow.
+    wsSel.value = "search";
+    wsSel.dispatchEvent(new w.Event("change", { bubbles: true }));
+    await w.eval(`fetchTools(${JSON.stringify(eng2)})`);
+  }
   if (toolRow) {
     // Select-and-save — the dropdown is the control, like every other
     // field in the drawer. The map is per-engine: the first card is the

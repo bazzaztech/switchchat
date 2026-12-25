@@ -551,6 +551,16 @@ engine, and that's the point: per-engine A/B on the executor. Scoping is
 free — both tool endpoints already name the engine, so the map arrives
 pre-scoped in the query and the server needs no knowledge of it.
 
+**"engine" on a builtin name is the off switch.** The dropdown on any row
+answers one question — *who does this tool, on this engine?* — and for the
+merged builtin rows the options are `[engine | switchchat <kind>]`. Select
+`engine` and you've said *the engine does it*: where the engine has such a
+tool (a plane's own `web_search`, say), it stays and routes there; where it
+has none, the tool leaves the list. Per-engine control of the armed search
+— suppressed on one engine, armed on the rest — through the same map as
+everything else. The tools list cache keys on the whole query, because the
+list now depends on it.
+
 **The floor: armed search joins every list.** Routing alone leaves a gap —
 the override map routes tools the engine *exposes*, and an engine that
 exposes no search at all would never offer one, armed or not (the builtin

@@ -768,9 +768,10 @@ function toolQuery(engine) {
 }
 
 async function fetchTools(engine) {
-  // Cache key: engine + search URL — the only config the LIST depends on
-  // (overrides route execution; definitions never change).
-  const ck = `${engine}|${(state.settings.searxng_url || "").trim()}`;
+  // Cache key: engine + the whole query — the list depends on the armed
+  // url (tier-3 gating, the merge) AND on per-engine suppression (the
+  // "engine" option on a builtin name).
+  const ck = `${engine}|${toolQuery(engine)}`;
   if (toolsCache[ck]) return toolsCache[ck];
   const miss = { engine, source: "", tools: [] };
   try {
@@ -1828,31 +1829,41 @@ async function fillEngineTools(name) {
         const fname = t.function?.name || "?";
         const desc = t.function?.description || "";
         // The merged builtin (web_search, armed by the SearXNG url) is
-        // already switchchat's — no routing to set. A plane that exposes
-        // its own web_search dedups before the merge, so a builtin-named
-        // row here is always the builtin's.
+        // switchchat's — but the row still carries the dropdown, because
+        // "engine" is the per-engine off switch: *the engine does this
+        // tool here*, and where the engine has no such tool, that means
+        // the tool leaves the list. A plane that exposes its own search
+        // dedups before the merge, so a builtin-named row is always the
+        // builtin's; the dropdown offers its own kind plus engine.
         const builtin = fname === "web_search" || fname === "web_fetch";
-        return `<div class="tool-row">
-        <span class="t-name" title="${esc(desc)}">${esc(fname)}</span>
-        ${
-          builtin
-            ? `<span class="t-badge">switchchat</span>`
-            : `<select class="t-kind" data-tool="${esc(fname)}">
+        const kind = fname === "web_fetch" ? "fetch" : "search";
+        const sel = builtin
+          ? `<select class="t-kind" data-tool="${esc(fname)}">
+          <option value="engine">engine</option>
+          <option value="${kind}">switchchat ${kind}</option>
+        </select>`
+          : `<select class="t-kind" data-tool="${esc(fname)}">
           <option value="">engine</option>
           <option value="search"${(state.settings.searxng_url || "").trim() ? "" : " disabled"}>switchchat search</option>
           <option value="fetch">switchchat fetch</option>
-        </select>`
-        }
+        </select>`;
+        return `<div class="tool-row">
+        <span class="t-name" title="${esc(desc)}">${esc(fname)}</span>
+        ${sel}
       </div>`;
       })
       .join("");
-  box.querySelectorAll(".t-kind").forEach((sel) => {
-    sel.value = ovr[sel.dataset.tool] || "";
-    sel.onchange = () => {
+  box.querySelectorAll(".t-kind").forEach((sel2) => {
+    const tool = sel2.dataset.tool;
+    const isBuiltin = tool === "web_search" || tool === "web_fetch";
+    // Builtin rows default to switchchat (the entry absent means the
+    // merge/builtin already runs there); plane rows default to "engine".
+    sel2.value = ovr[tool] || (isBuiltin ? (tool === "web_fetch" ? "fetch" : "search") : "");
+    sel2.onchange = () => {
       const all = { ...(state.settings.tool_overrides || {}) };
       const e = { ...(all[name] || {}) };
-      if (sel.value) e[sel.dataset.tool] = sel.value;
-      else delete e[sel.dataset.tool];
+      if (sel2.value) e[sel2.dataset.tool] = sel2.value;
+      else delete e[sel2.dataset.tool];
       all[name] = e;
       state.settings.tool_overrides = all;
       persistSettings();

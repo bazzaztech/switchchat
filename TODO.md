@@ -211,6 +211,12 @@
   - **deps:** 4.17
   - **✓ 2026-06-12** — `toolQuery(engine)`, nested map, select `onchange` handlers in `fillEngineTools`, delegated override handler deleted, drawer note reworded. Zero Rust changes. webcheck 4e reworked: select-change commits/clears against `tool_overrides[engine]`. design.md §4.10 records the per-engine map.
 
+- [x] **4.19 · the web search gets its control**
+  - **Do:** "did you miss my question about web search?" — half of it, yes. The ask was an override *for web search, per engine*; 4.17 answered visibility (the floor) and 4.18 made plane-tool overrides per-engine, but the `web_search` row stayed a badge with no control — "it needs no override, it already runs on switchchat" was the part I talked my way out of building. The design question hiding in it: what does overriding web search mean when the engine has none? *"engine" = the engine does it* — and where it has no search, the tool leaves the list. Suppression today, routing when a plane eventually offers its own search; one semantics, both cases.
+  - **Done when:** builtin rows carry the dropdown (`[engine | switchchat <kind>]`, default switchchat); "engine" suppresses the merge (tier 1/2) and drops the name from tier 3; the list cache keys on the whole query; webcheck proves suppress + restore.
+  - **deps:** 4.18
+  - **✓ 2026-06-12** — `with_builtin_search` skips on `web_search:"engine"`; tier 3 retains against any builtin-name suppression; builtin rows render the dropdown (default = their kind); `toolQuery(engine)` in the cache key. 1 new Rust test (merged + tier-3 suppression). design.md §4.10 records the off switch.
+
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.
