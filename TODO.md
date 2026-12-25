@@ -12,7 +12,7 @@
 **Status legend:** `[ ]` todo · `[~]` in progress · `[x]` done
 **Ordering:** work top-to-bottom within a phase; an item is unblocked when its **deps** are `[x]`.
 
-**▶ Next up:** `4.4 · packaging & release` (tools 4.6/4.7, the web polish 4.8, stream integrity 4.9, turn-scoped delete 4.10, inline dialogs 4.11, composer growth 4.12 done; 4.4's Makefile/dist/install.sh shipped, GitHub Actions on `v*` tags still open)
+**▶ Next up:** GitHub Actions on `v*` tags — 4.4's last open piece (Makefile/dist/install.sh and the systemctl adapter shipped; tools 4.6/4.7, the web polish 4.8, stream integrity 4.9, turn-scoped delete 4.10, inline dialogs 4.11, composer growth 4.12, two actors 4.21 done). The clone-and-build path works today; the workflow matters at announcement time, not before.
 
 ---
 
@@ -229,10 +229,11 @@
   - **deps:** 4.20
   - **✓ 2026-12-25** — `src/tools.rs`: `list_tools` → `ToolList {tools, plane, search_armed, source}` (per-capability decision, gap-fill by availability); `with_builtin_search` + the tier-3 retain filter deleted; `Builtin`/`RealBuiltin` → `Executor`/`BuiltinExecutor` (fetch_max inside); `execute_tool` name-based — no sibling owners, no execution-time routing; `override_kind` → `decision(cap)`. `src/server.rs`: `/tools` → `{engine, source, tools, plane, search_armed}`; `tool_execute` builds the executor with the effective url + cap. `web/app.js`: `fillEngineTools` renders capability rows (search when either side can do it; fetch always) from `v.plane` + `v.search_armed`, the select saves `{cap: source}` per engine; `clearToolsCache()` on every token save (drawer + both 401 recoveries); tool-execute 401 retry; the `from X` label gone. webcheck 4e reworked (capability rows, the decision shapes the list, rows survive the empty capability, no borrowed labels). 13 Rust tool tests rewritten; 75 total. design.md §4.10 rewritten (two actors, capabilities, name-based execution, the sibling archaeology note) + §5.1; README's tools paragraph.
 
-- [ ] **4.4 · packaging & release**
+- [x] **4.4 · packaging & release** *(GitHub Actions deferred — the last open piece)*
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.
   - **deps:** phase 2 + 3 working
+  - **✓ 2026-12-25** — the **systemctl adapter** behind the `Cmd` seam: `manager_of` picks launchd or a systemd user unit per engine (both labels declared ⇒ the host platform's manager wins; one declared ⇒ that one, on any host); start/stop/restart are idempotent `systemctl --user` verbs — no bootstrap/kickstart dance, and `restart` on an inactive unit starts it. 4.13's honest-error path is gone (the adapter landed); "no service label" is the only missing-label error. install.sh grows the Linux branch (binary + user unit + `enable --now`). 4 new tests (the verbs, a failed verb, both-labels dispatch, swap-through-systemd); 78 total. design.md §2.3/§8 + README record it. **Deferred:** GitHub Actions on `v*` — the repo is public but uninhabited; the clone-and-build path works, and the workflow is what makes "download and run" true *at announcement time*. Not a problem worth solving before then.
 
 - [x] **4.5 · settings: engine controls** *(revved by the owner: all TUI verbs, not just load/unload)*
   - **Do:** a settings section that loads and unloads models explicitly — router `/models/load` + `/models/unload`, Splash via the swap-gate (§4.3), oMLX per its admin API. Send already requires an active selection (§4.8), so this is where cold models get warmed on purpose.

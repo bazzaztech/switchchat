@@ -51,20 +51,23 @@ Builds (or reuses `dist/`), installs the binary, and loads a launchd job with
 
 ### Linux
 
-Build from source (`cargo build --release` — the Makefile cross-compiles for
-`aarch64`/`x86_64` gnu when the rustup targets are installed), drop the binary
-somewhere on `PATH`, then a systemd **user** unit (`dist/switchchat.service`):
+`sudo ./install.sh` — the same script as macOS: builds (or reuses `dist/`),
+installs the binary, and loads a systemd **user** unit
+(`dist/switchchat.service`). The manual path:
 
 ```bash
+cargo build --release
 sudo cp target/release/switchchat /usr/local/bin/
-systemctl --user daemon-reload   # with the unit in ~/.config/systemd/user/
+mkdir -p ~/.config/systemd/user
+cp dist/switchchat.service ~/.config/systemd/user/
+systemctl --user daemon-reload
 systemctl --user enable --now switchchat
 journalctl --user -u switchchat -f
 ```
 
-One caveat: the `systemctl` adapter for engine controls lands with 4.4 —
-until then a `service.systemd` engine says so honestly, and you start/stop
-your engines yourself. Chat, status, and the relay work either way.
+Engine controls for `service.systemd` labels run `systemctl --user` — the
+same lifecycle verbs the macOS side speaks to launchctl. Chat, status, and
+the relay are identical everywhere.
 
 ### Windows
 
@@ -94,7 +97,7 @@ never shadows your engines.
 | `host` / `port` | engine address — `localhost` ⇒ start/stop controls on; a LAN host ⇒ chat + status only |
 | `models` | `"api"` = discover via `/v1/models`; or `{file, current_key_file}` for a registry-driven engine |
 | `state` | optional dialect overrides — `status_path` for the load-state report; `load`/`unload` path+body templates (`{model}` expands); absent ⇒ known shapes auto-probed |
-| `service` | optional `launchd` / `systemd` unit labels for the controls (systemd adapter lands with 4.4) |
+| `service` | optional `launchd` / `systemd` unit labels for the controls — both declared ⇒ the host platform's manager wins |
 | `log` | optional engine log path (surfaced in errors and status) |
 | `post_swap` | optional commands run after a successful model swap |
 | `api_key_file` | optional — first line is the engine API key (server-side) |

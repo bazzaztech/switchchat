@@ -1,19 +1,20 @@
 //! The control module — everything that *acts* on an engine (design.md §2.3).
 //!
-//! Lifecycle (`start`/`stop`/`restart` via launchd), the Splash swap
-//! (key file → kickstart → `post_swap` → wait for the served name), and
-//! model load/unload (router `/models/*`, oMLX `/v1/models/{id}/*`).
+//! Lifecycle (`start`/`stop`/`restart` via launchd or a systemd user unit),
+//! the Splash swap (key file → kickstart → `post_swap` → wait for the
+//! served name), and model load/unload (router `/models/*`, oMLX
+//! `/v1/models/{id}/*`).
 //!
 //! The architecture is three injectable primitives behind one trait:
 //!
-//! - [`Cmd`]  — run a program (`launchctl`, `sh -c`, `id`)
+//! - [`Cmd`]  — run a program (`launchctl`, `systemctl`, `sh -c`, `id`)
 //! - [`Http`] — engine calls (`/v1/models` polling, load/unload)
 //! - [`Clock`] — the poll loop's sleep
 //!
 //! [`Control`] sequences them; [`Controller`] is the seam `ctl`, the v2
 //! endpoints, and the TUI all read. Tests swap in fakes and assert the
 //! *sequences* — a swap that wrote the key, kicked, synced, and waited in
-//! the right order, without touching launchd.
+//! the right order, without touching launchd or systemctl.
 //!
 //! Port contention: dropped as a feature (it existed only for the
 //! llama.cpp↔preprod `:8080` pair; see the conversation record).
@@ -176,6 +177,13 @@ pub fn default_swap_key(engine: &Engine) -> Option<String> {
 const SWAP_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const SWAP_POLL_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// How an engine's service is managed: a launchd job (macOS) or a systemd
+/// user unit (Linux). The string is the job/unit label.
+enum Manager {
+    Launchd(String),
+    Systemd(String),
+}
+
 pub struct Control {
     cfg: Config,
     cmd: Box<dyn Cmd>,
@@ -226,19 +234,32 @@ impl Control {
         format!("gui/{}/{}", self.uid, label)
     }
 
-    fn label_of(engine: &Engine) -> Result<&str> {
-        if let Some(label) = engine.service.launchd.as_deref() {
-            return Ok(label);
-        }
-        // A systemd-only engine deserves the truth, not "no launchd label":
-        // the field is declared, the systemctl adapter is 4.4's follow-up.
-        if engine.service.systemd.is_some() {
-            return Err(format!(
-                "{}: service.systemd is declared but the systemctl adapter hasn't landed yet (TODO 4.4) — manage the engine yourself for now, or add a launchd label",
+    /// The manager that runs an engine's service, and its label.
+    fn manager_of(engine: &Engine) -> Result<Manager> {
+        Self::manager_preferring(engine, cfg!(target_os = "macos"))
+    }
+
+    /// Both labels declared (a migration window): the host platform's
+    /// manager wins — a launchd label on Linux or a systemd label on macOS
+    /// is a stale declaration or a hand-rolled oddity. One declared: that
+    /// one, on any host. Neither: the honest error.
+    fn manager_preferring(engine: &Engine, macos: bool) -> Result<Manager> {
+        let launchd = engine.service.launchd.as_deref();
+        let systemd = engine.service.systemd.as_deref();
+        let (first, second) = if macos {
+            (launchd, systemd)
+        } else {
+            (systemd, launchd)
+        };
+        match first.or(second) {
+            Some(l) if Some(l) == launchd => Ok(Manager::Launchd(l.to_string())),
+            Some(l) => Ok(Manager::Systemd(l.to_string())),
+            None => Err(format!(
+                "{}: no service label configured — service.launchd (launchd) or service.systemd (a systemd user unit)",
                 engine.name
-            ).into());
+            )
+            .into()),
         }
-        Err(format!("{}: no launchd label configured", engine.name).into())
     }
 
     fn is_loaded(&self, label: &str) -> bool {
@@ -309,6 +330,26 @@ impl Control {
         }
     }
 
+    /// A systemd user unit. start/stop/restart are idempotent — no
+    /// bootstrap/kickstart dance (the manager loads the unit, not us), and
+    /// `restart` on an inactive unit starts it. `--user`: the engines are
+    /// user units (as is switchchat's own service).
+    fn systemctl(&self, verb: &str, unit: &str) -> Result<()> {
+        let out = self
+            .cmd
+            .run("systemctl", &["--user".into(), verb.into(), unit.into()]);
+        if out.ok() {
+            Ok(())
+        } else {
+            Err(format!(
+                "systemctl --user {verb} {unit} failed ({}): {}",
+                out.code,
+                out.stderr.trim()
+            )
+            .into())
+        }
+    }
+
     /// The registry for a swap-capable engine, parsed.
     fn registry_of(engine: &Engine) -> Result<(Value, Option<String>)> {
         match &engine.models {
@@ -329,29 +370,40 @@ impl Control {
 
 impl Controller for Control {
     fn start(&self, engine: &Engine) -> Result<()> {
-        let label = Self::label_of(engine)?;
-        if self.is_loaded(label) {
-            self.kickstart(label, false)
-        } else {
-            // bootstrap only *loads* the job definition — with RunAtLoad=false
-            // (our plists) nothing runs until a kickstart follows.
-            self.bootstrap(label)?;
-            self.kickstart(label, false)
+        match Self::manager_of(engine)? {
+            Manager::Launchd(label) => {
+                if self.is_loaded(&label) {
+                    self.kickstart(&label, false)
+                } else {
+                    // bootstrap only *loads* the job definition — with
+                    // RunAtLoad=false (our plists) nothing runs until a
+                    // kickstart follows.
+                    self.bootstrap(&label)?;
+                    self.kickstart(&label, false)
+                }
+            }
+            Manager::Systemd(unit) => self.systemctl("start", &unit),
         }
     }
 
     fn stop(&self, engine: &Engine) -> Result<()> {
-        let label = Self::label_of(engine)?;
-        self.bootout(label)
+        match Self::manager_of(engine)? {
+            Manager::Launchd(label) => self.bootout(&label),
+            Manager::Systemd(unit) => self.systemctl("stop", &unit),
+        }
     }
 
     fn restart(&self, engine: &Engine) -> Result<()> {
-        let label = Self::label_of(engine)?;
-        if self.is_loaded(label) {
-            self.kickstart(label, true)
-        } else {
-            self.bootstrap(label)?;
-            self.kickstart(label, false)
+        match Self::manager_of(engine)? {
+            Manager::Launchd(label) => {
+                if self.is_loaded(&label) {
+                    self.kickstart(&label, true)
+                } else {
+                    self.bootstrap(&label)?;
+                    self.kickstart(&label, false)
+                }
+            }
+            Manager::Systemd(unit) => self.systemctl("restart", &unit),
         }
     }
 
@@ -797,11 +849,12 @@ mod tests {
     fn start_without_a_label_errors() {
         let (mut cfg, mut engine, _dir) = swap_fixture("nolabel");
         engine.service.launchd = None;
+        engine.service.systemd = None;
         cfg.engines = vec![engine.clone()];
         let (cmd, _log) = FakeCmd::new();
         let ctrl = controller(cfg, cmd, FakeHttp::new().0, FakeClock::default());
         let err = ctrl.start(&engine).unwrap_err().to_string();
-        assert!(err.contains("no launchd label"), "{err}");
+        assert!(err.contains("no service label"), "{err}");
     }
 
     // ── swap ──────────────────────────────────────────────────────────────
@@ -1004,19 +1057,105 @@ mod tests {
     }
 
     #[test]
-    fn a_systemd_only_engine_gets_an_honest_error() {
-        // The systemctl adapter is 4.4's follow-up; until then the error has
-        // to say so, not "no launchd label configured".
-        let (mut cfg, mut engine, _dir) = swap_fixture("systemd-only");
+    fn a_systemd_engine_runs_systemctl() {
+        // The adapter: the verbs are idempotent — no bootstrap/kickstart
+        // dance, the manager loads the unit.
+        let (mut cfg, mut engine, _dir) = swap_fixture("systemd");
         engine.service = crate::config::Service {
             launchd: None,
             systemd: Some("llama-server".into()),
         };
         cfg.engines = vec![engine.clone()];
-        let (cmd, _log) = FakeCmd::new();
+        let (cmd, log) = FakeCmd::new();
+        let ctrl = controller(cfg, cmd, FakeHttp::new().0, FakeClock::default());
+        ctrl.start(&engine).unwrap();
+        ctrl.stop(&engine).unwrap();
+        ctrl.restart(&engine).unwrap();
+        assert_eq!(
+            log.lock().unwrap().clone(),
+            vec![
+                "systemctl --user start llama-server".to_string(),
+                "systemctl --user stop llama-server".to_string(),
+                "systemctl --user restart llama-server".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_systemctl_verb_surfaces_the_stderr() {
+        let (mut cfg, mut engine, _dir) = swap_fixture("systemd-fail");
+        engine.service = crate::config::Service {
+            launchd: None,
+            systemd: Some("llama-server".into()),
+        };
+        cfg.engines = vec![engine.clone()];
+        let (mut cmd, _log) = FakeCmd::new();
+        cmd.rule("systemctl --user start llama-server", 1);
         let ctrl = controller(cfg, cmd, FakeHttp::new().0, FakeClock::default());
         let err = ctrl.start(&engine).unwrap_err().to_string();
-        assert!(err.contains("systemctl adapter"), "{err}");
+        assert!(
+            err.contains("systemctl --user start llama-server failed (1)"),
+            "{err}"
+        );
+        assert!(
+            err.contains("stderr for: systemctl --user start llama-server"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn both_labels_declare_the_platforms_manager() {
+        // A migration window: both labels on one engine. The host platform's
+        // manager wins; one label is honored on any host.
+        let (_cfg, engine, _dir) = swap_fixture("both");
+        let mut engine = engine;
+        engine.service.systemd = Some("llama-server".into());
+        let mac = Control::manager_preferring(&engine, true).unwrap();
+        let lin = Control::manager_preferring(&engine, false).unwrap();
+        assert!(matches!(
+            mac,
+            Manager::Launchd(l) if l == "com.local.splash-server"
+        ));
+        assert!(matches!(lin, Manager::Systemd(u) if u == "llama-server"));
+        // One label: that one, on any host.
+        engine.service.launchd = None;
+        let mac = Control::manager_preferring(&engine, true).unwrap();
+        assert!(matches!(mac, Manager::Systemd(_)));
+        engine.service.systemd = None;
+        engine.service.launchd = Some("com.local.splash-server".into());
+        let lin = Control::manager_preferring(&engine, false).unwrap();
+        assert!(matches!(lin, Manager::Launchd(_)));
+    }
+
+    #[test]
+    fn swap_restarts_through_systemd() {
+        // The swap sequence is manager-agnostic — key file → restart →
+        // post_swap → wait for the announcement. On a systemd engine the
+        // restart is a verb, not a kickstart.
+        let (mut cfg, mut engine, dir) = swap_fixture("swap-systemd");
+        engine.service = crate::config::Service {
+            launchd: None,
+            systemd: Some("llama-server".into()),
+        };
+        cfg.engines = vec![engine.clone()];
+        let (cmd, cmd_log) = FakeCmd::new();
+        let (mut http, _hlog) = FakeHttp::new();
+        http.rule(
+            "GET http://localhost:8082/v1/models",
+            vec![ho(200, &models_body(&["Beta-Served"]))],
+        );
+        let ctrl = controller(cfg, cmd, http, FakeClock::default());
+        ctrl.swap(&engine, "beta").unwrap();
+        let key = std::fs::read_to_string(dir.0.join("current-key")).unwrap();
+        assert_eq!(key.trim(), "beta");
+        let calls = cmd_log.lock().unwrap().clone();
+        assert_eq!(
+            calls,
+            vec![
+                "systemctl --user restart llama-server".to_string(),
+                "sh -c /bin/echo synced".to_string(),
+            ]
+        );
     }
 
     #[test]

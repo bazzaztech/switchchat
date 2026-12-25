@@ -128,7 +128,10 @@ multi-user, the relay is the one module that goes async; nothing else changes.
 - **Status** — reachability (`GET /health` / `/v1/models`, short timeout) → up/down.
 - **Lifecycle** — start / stop / restart via the **Controller seam**:
   - `launchd` (macOS): `launchctl print` (pid), `bootstrap`, `bootout`, `kickstart -k`.
-  - `systemd` (Linux, later): `systemctl --user` equivalents.
+  - `systemd` (Linux): `systemctl --user start/stop/restart` — idempotent verbs,
+    no bootstrap/kickstart dance (the manager loads the unit, not us).
+  - Both labels declared (a migration window): the host platform's manager wins;
+    one declared: that one, on any host.
   - `none` (remote engine, or no service configured): reachability only — chat +
     status, controls greyed.
 - **Splash swap** — write the key file, `kickstart -k`, run the `post_swap` hook
@@ -224,7 +227,7 @@ the paths tried and the one-line recipe instead of a bare IO error.
 | `port` | engine port |
 | `models` | `"api"` = discover from `/v1/models`; or `{file, current_key_file}` = registry-driven (Splash) |
 | `state` | optional state-dialect overrides (§4.2) — `status_path` for the load-state report; `load`/`unload` `{path, body}` templates (`{model}` expands); absent ⇒ the known shapes are probed |
-| `service` | Controller seam labels — `launchd` and/or `systemd`; absent ⇒ no controls |
+| `service` | Controller seam labels — `launchd` and/or `systemd`; absent ⇒ no controls; both declared ⇒ the host platform's manager wins |
 | `post_swap` | commands run after a successful model swap (pi-sync) |
 | `log` | engine log path (shown in errors / `status`) |
 | `tools` *(global)* | switchchat's executor config — `search.searxng_url` enables `web_search`, `fetch.max_length` caps `web_fetch` (§4.10) |
@@ -796,16 +799,18 @@ any LAN browser can reach it; a **shared token** is the gate.
   `~/Library/Logs/switchchat/`).
 - **`start-switchchat.sh`** wrapper (same shape as the other engines) — sets
   `PATH=/opt/homebrew/bin:…`, resolves the config path, `exec`s the binary.
-- **`dist/`** — the plist (+ a systemd unit later), `install.sh`.
+- **`dist/`** — the plist, the systemd unit, `install.sh` (macOS + Linux).
 - **Port** 8083. Config `~/.config/switchchat/engines.json`.
 - **TUI integration** — the cockpit (once rewritten) shows switchchat as a fifth row;
   until then the Python TUI can link/`open` the web UI, and `switchchat status`
   reports it.
 
-### Linux (later, only if users demand it)
+### Linux
 
-- systemd **user** service (`dist/switchchat.service`); the Controller seam gets a
-  systemd adapter. Same binary, same `engines.json`.
+- systemd **user** service (`dist/switchchat.service`); the Controller seam speaks
+  `systemctl --user` for engine controls. Same binary, same `engines.json`.
+- `sudo ./install.sh` — the same script as macOS: build (or reuse `dist/`),
+  install the binary, load the user unit.
 
 ---
 
