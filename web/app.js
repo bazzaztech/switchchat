@@ -208,7 +208,7 @@ function renderSidebar() {
       const badge = document.createElement("span");
       badge.className = "tab-dot";
       badge.title = "open tab";
-      badge.textContent = "▸";
+      badge.textContent = "→";
       item.append(badge);
     }
     $list.append(item);

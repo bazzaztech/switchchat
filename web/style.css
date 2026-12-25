@@ -856,7 +856,7 @@ html, body {
 }
 .tab.active { color: var(--fg); border-color: var(--accent); background: var(--bg3); }
 .tab-label { overflow: hidden; text-overflow: ellipsis; }
-.tab-dot { color: var(--accent); font-size: 8px; }
+.tab-dot { color: var(--accent); font-size: 11px; }
 .tab-close {
   color: var(--fg-dim);
   font-size: 11px;
