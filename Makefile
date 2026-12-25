@@ -41,7 +41,8 @@ release:
 	done
 
 tag:
-	@echo "tagging $(DESCRIBE) — push with: git push origin $(DESCRIBE)"
+	git tag $(DESCRIBE)
+	@echo "tagged $(DESCRIBE) — push with: git push origin $(DESCRIBE)"
 
 clean:
 	cargo clean
