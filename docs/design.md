@@ -511,6 +511,17 @@ identically; the first tier that answers wins:
    simply never emits `tool_calls`, and the loop ends on the first normal
    finish; a per-engine `tools: false` covers engines that reject the field.
 
+**An error envelope is a result.** A plane that *answers* 200 with no result
+field is reporting a tool failure — llama.cpp returns
+`{"error": "Error executing tool fetch: …"}` when a fetch fails. That
+envelope is surfaced as the tool's error result (`is_error: true`). An
+unknown tool is a **404** on both known shapes, so a fall-through still means
+"no plane here" → the next tier. The two were once conflated: a failed fetch
+envelope was dropped, the builtin answered `unknown tool: fetch_fetch`, and
+the model — three retries, two URL shapes, a control URL — reasonably
+reported the harness as broken. The real reason (the failed fetch) was
+swallowed; the model only ever saw the lie.
+
 **Normalization at the boundary.** The browser only ever sees OpenAI function
 definitions and one execute envelope (`{tool, arguments}` →
 `{content, is_error}`). Below the resolver the shapes differ — llama's

@@ -187,6 +187,12 @@
   - **deps:** 4.9
   - **✓ 2026-06-12** — `renderStream` body: `sanitizeHTML(marked.parse(...))` + `wireCodeCopy` (shared with the static path); `wireCodeCopy` extracted from renderMessage. webcheck: the delta-survival check now asserts container identity; 3 new checks (mid-stream markdown, copy button present, copy flash).
 
+- [x] **4.15 · a plane's error envelope is a result**
+  - **Do:** the model reported (accurately, from its evidence) that `fetch_fetch` was "listed in the schema but not wired up in the runtime" — every call answered `unknown tool: fetch_fetch` on the first attempt. The truth: llama.cpp's plane *did* run the tool, the target fetch failed, and llama.cpp reported it as `200 {"error": "Error executing tool fetch: …"}` — no result field. `plane_execute` knew only `plain_text_response`/`content`, dropped the envelope, fell through every owner to the builtin, and the builtin (which knows only `web_search`/`web_fetch`) answered "unknown tool". The real reason — the failed fetch — was swallowed. Found in the field after the Lulu incident: the builtin fetch had been fixed (Lulu per-process rule), so the model retried and hit the *next* lie. Probed live: unknown tool = **404** on both llama.cpp and Splash (None before plane_execute even sees a body); tool failure = **200 + error envelope**. The discriminator is airtight.
+  - **Done when:** a 200-with-error envelope from a plane surfaces as the tool's error result (is_error, real text); a silent plane (404/transport) still falls through; the model can see *why* a fetch failed and react.
+  - **deps:** 4.6
+  - **✓ 2026-06-12** — `plane_execute`: a 200 response with no result field but an `error` field becomes `(error_text, true)`. 2 new tests (envelope surfaces, silent plane still falls through); live-verified: a failing URL through `/api/engines/SPLASH/tool-execute` returns the robots.txt error instead of "unknown tool". design.md §4.10 records the contract.
+
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.

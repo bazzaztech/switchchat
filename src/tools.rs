@@ -406,6 +406,22 @@ fn plane_execute<H: Http>(
                     .unwrap_or(false);
                 return Some((text.to_string(), err));
             }
+            // 200 with no result field: the plane answered, the tool ran,
+            // and it failed — the error envelope (llama.cpp:
+            // {"error": "Error executing tool fetch: …"}). Surface it as the
+            // tool's error result. An unknown tool is a 404 (None before we
+            // get here), so a fall-through still means "no plane here".
+            // The old code dropped the envelope and fell through to the
+            // builtin, which answered "unknown tool: fetch_fetch" — the
+            // real reason (a failed fetch) swallowed, the model told the
+            // harness didn't recognize the tool.
+            if let Some(err) = resp.get("error") {
+                let text = err
+                    .as_str()
+                    .map(String::from)
+                    .unwrap_or_else(|| err.to_string());
+                return Some((text, true));
+            }
         }
     }
     None
@@ -534,6 +550,58 @@ mod tests {
         );
         assert_eq!((content.as_str(), is_error, src), ("ok", false, SRC_ENGINE));
         assert!(http.post_log.lock().unwrap()[0].contains("\"params\""));
+    }
+
+    #[test]
+    fn a_plane_error_envelope_surfaces_instead_of_falling_through() {
+        // llama.cpp answers 200 + {"error": …} when the tool ran and the
+        // fetch failed. The envelope must become the tool's error result —
+        // not fall through to the builtin, which would answer "unknown tool:
+        // fetch_fetch" and swallow the real reason (the model saw exactly
+        // that lie and reported the harness as broken).
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let mut http = FakeHttp::new();
+        http.posts.insert(
+            "http://127.0.0.1:8080/tools".into(),
+            json!({ "error": "Error executing tool fetch: Failed to fetch robots.txt" }),
+        );
+        let (content, is_error, src) = execute_tool(
+            &c,
+            &llama,
+            "fetch_fetch",
+            &json!({"url": "https://x"}),
+            &http,
+            &FakeBuiltin,
+        );
+        assert_eq!(
+            content,
+            "Error executing tool fetch: Failed to fetch robots.txt"
+        );
+        assert!(is_error);
+        assert_eq!(src, SRC_ENGINE);
+        // The builtin never got a chance to say "unknown tool".
+        assert!(!content.contains("unknown tool"));
+    }
+
+    #[test]
+    fn a_silent_plane_still_falls_through_to_the_builtin() {
+        // The other half of the contract: no plane answer at all (404s,
+        // transport failure) is still "no plane here" — the builtin answers.
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let (content, is_error, src) = execute_tool(
+            &c,
+            &llama,
+            "nope",
+            &json!({}),
+            &FakeHttp::new(), // no rules — every plane silent
+            &FakeBuiltin,
+        );
+        assert_eq!(
+            (content.as_str(), is_error, src),
+            ("unknown tool: nope", true, SRC_BUILTIN)
+        );
     }
 
     #[test]
