@@ -359,13 +359,27 @@ async function main() {
   check("picker button present", d.querySelector(".picker-btn") !== null);
   check(
     "favicon link present",
-    !!d.querySelector('link[rel="icon"][href$="favicon.svg"]'),
+    !!d.querySelector('link[rel="icon"][href*="favicon.png"]'),
   );
-  const favRes = await w.fetch("/favicon.svg");
+  const favRes = await w.fetch("/favicon.png");
   check(
-    "favicon served as svg",
-    favRes.ok && (favRes.headers.get("content-type") || "").includes("image/svg+xml"),
+    "favicon served as png",
+    favRes.ok && (favRes.headers.get("content-type") || "").includes("image/png"),
     favRes.status + " " + (favRes.headers.get("content-type") || ""),
+  );
+  const logo = d.querySelector(".logo-mark");
+  check(
+    "sidebar logo is the PNG mark",
+    logo !== null &&
+      logo.tagName === "IMG" &&
+      logo.getAttribute("src").startsWith("/switchchat.png"),
+    logo ? logo.tagName + " " + logo.getAttribute("src") : "missing",
+  );
+  const logoRes = await w.fetch("/switchchat.png");
+  check(
+    "logo served as png",
+    logoRes.ok && (logoRes.headers.get("content-type") || "").includes("image/png"),
+    logoRes.status + " " + (logoRes.headers.get("content-type") || ""),
   );
 
   // 5b. Message actions: copy/edit/delete/regen, no "you" label, wider
