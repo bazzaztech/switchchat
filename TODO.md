@@ -174,9 +174,15 @@
   - **deps:** 4.8
   - **✓ 2026-06-12** — one-line behavior flip in the paste handler (`pasteCollapsed = true` → `false`); everything else already handled the expanded state. webcheck 75/75; red-first: exactly the re-expand check failed against the old binary.
 
+- [x] **4.13 · state dialects as data**
+  - **Do:** the model *list* was generic (`/v1/models`), but state resolution and load/unload were three hardcoded dialects (router `status.value`, oMLX `/v1/models/status`, router→oMLX load probing) with no override — the tools plane's asymmetry. A per-engine `state` block: `status_path` for the report, `load`/`unload` `{path, body}` templates (`{model}` expands in path and body strings); explicit endpoints are one POST, no probing; absent ⇒ the known shapes. Plus: a systemd-only engine's start/stop error says so ("systemctl adapter hasn't landed") instead of "no launchd label" (the adapter itself stays 4.4).
+  - **Done when:** an engine can declare its load/unload dialect in config and the controller honours it with a single POST; the auto dialects are unchanged when `state` is absent; documented (§3, §4.2, README).
+  - **deps:** 4.5
+  - **✓ 2026-06-12** — `StateConfig`/`StateEndpoint` in config.rs; `load_or_unload` checks the block first; `fetch_model_status` honours `status_path`; honest systemd error in `label_of`. 3 new tests (render expansion, configured endpoint single-POST, systemd error); 65 total. The config block rides the same fixture the schema tests read.
+
 - [ ] **4.4 · packaging & release**
-  - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; GitHub Actions on `v*` tags (later).
-  - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds.
+  - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
+  - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.
   - **deps:** phase 2 + 3 working
 
 - [x] **4.5 · settings: engine controls** *(revved by the owner: all TUI verbs, not just load/unload)*

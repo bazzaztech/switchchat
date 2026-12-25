@@ -80,6 +80,7 @@ mod tests {
                 port: mock.port(),
                 models: ModelSource::Api("api".into()),
                 service: Default::default(),
+                state: None,
                 log: None,
                 post_swap: vec![],
                 tools: None,

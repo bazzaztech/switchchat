@@ -24,7 +24,11 @@
       "short": "oMLX",
       "host": "localhost",
       "port": 8081,
-      "models": "api"
+      "models": "api",
+      "state": {
+        "load": { "path": "/v1/models/{model}/load" },
+        "unload": { "path": "/v1/models/{model}/unload" }
+      }
     },
     {
       "name": "SPLASH",

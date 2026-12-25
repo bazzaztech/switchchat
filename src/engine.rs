@@ -224,10 +224,16 @@ fn fetch_models(engine: &Engine, key: Option<&str>) -> (bool, Option<Value>) {
     call_json(engine, key, "/v1/models").unwrap_or((false, None))
 }
 
-/// `GET /v1/models/status` — oMLX's load-state report. `None` when the engine
-/// doesn't expose it (404), is down, or answers with junk.
+/// `GET /v1/models/status` — the load-state report, oMLX's shape by default;
+/// `state.status_path` overrides the path (design.md §4.2). `None` when the
+/// engine doesn't expose it (404), is down, or answers with junk.
 fn fetch_model_status(engine: &Engine, key: Option<&str>) -> Option<Value> {
-    let (up, body) = call_json(engine, key, "/v1/models/status")?;
+    let path = engine
+        .state
+        .as_ref()
+        .map(|s| s.status_path.as_str())
+        .unwrap_or("/v1/models/status");
+    let (up, body) = call_json(engine, key, path)?;
     if up { body } else { None }
 }
 
@@ -360,6 +366,7 @@ mod tests {
             port: port.parse().unwrap(),
             models: ModelSource::Api("/v1/models".into()),
             service: Service::default(),
+            state: None,
             log: None,
             post_swap: vec![],
             tools: None,

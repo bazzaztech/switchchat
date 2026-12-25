@@ -227,11 +227,18 @@ impl Control {
     }
 
     fn label_of(engine: &Engine) -> Result<&str> {
-        engine
-            .service
-            .launchd
-            .as_deref()
-            .ok_or_else(|| format!("{}: no launchd label configured", engine.name).into())
+        if let Some(label) = engine.service.launchd.as_deref() {
+            return Ok(label);
+        }
+        // A systemd-only engine deserves the truth, not "no launchd label":
+        // the field is declared, the systemctl adapter is 4.4's follow-up.
+        if engine.service.systemd.is_some() {
+            return Err(format!(
+                "{}: service.systemd is declared but the systemctl adapter hasn't landed yet (TODO 4.4) — manage the engine yourself for now, or add a launchd label",
+                engine.name
+            ).into());
+        }
+        Err(format!("{}: no launchd label configured", engine.name).into())
     }
 
     fn is_loaded(&self, label: &str) -> bool {
@@ -439,14 +446,32 @@ impl Controller for Control {
 }
 
 impl Control {
-    /// Load/unload with API-style discovery: the router answers
-    /// `POST /models/{op}` with a JSON body; oMLX answers
-    /// `POST /v1/models/{id}/{op}` with nothing. Try the router shape, fall
-    /// back to the oMLX shape on 404/405. Splash answers neither — it loads
-    /// via swap, which is correct.
+    /// Load/unload: an explicit `state` block wins (§4.2 — the tools plane's
+    /// rule: config override, then known shapes) — one POST, no probing.
+    /// Otherwise auto: the router answers `POST /models/{op}` with a JSON
+    /// body; oMLX answers `POST /v1/models/{id}/{op}` with nothing. Splash
+    /// answers neither — it loads via swap, which is correct.
     fn load_or_unload(&self, engine: &Engine, model: &str, op: &str) -> Result<()> {
         let key = self.cfg.api_key().ok().flatten();
         let base = engine.base_url();
+
+        if let Some(ep) = engine.state.as_ref().and_then(|s| match op {
+            "load" => s.load.as_ref(),
+            _ => s.unload.as_ref(),
+        }) {
+            let (path, body) = ep.render(model);
+            let resp = self
+                .http
+                .post(&format!("{base}{path}"), key.as_deref(), &body);
+            if resp.ok() {
+                return Ok(());
+            }
+            return Err(format!(
+                "{op} {model} on {}: POST {path} → {}",
+                engine.name, resp.status
+            )
+            .into());
+        }
 
         let router = self.http.post(
             &format!("{base}/models/{op}"),
@@ -674,6 +699,7 @@ mod tests {
                 launchd: Some("com.local.splash-server".into()),
                 systemd: None,
             },
+            state: None,
             log: None,
             post_swap: vec!["/bin/echo synced".into()],
             tools: None,
@@ -944,6 +970,53 @@ mod tests {
             .to_string();
         assert!(err.contains("router 404"), "{err}");
         assert!(err.contains("omlx 400"), "{err}");
+    }
+
+    #[test]
+    fn load_honours_a_configured_state_endpoint() {
+        // The tools plane's rule applied to states: an explicit `state` block
+        // wins over the auto probing — one POST to the configured path, {model}
+        // expanded in path and body, no router/oMLX attempts.
+        let (mut cfg, mut engine, _dir) = swap_fixture("load-configured");
+        engine.state = Some(crate::config::StateConfig {
+            status_path: "/v1/models/status".into(),
+            load: Some(crate::config::StateEndpoint {
+                path: "/internal/warm/{model}".into(),
+                body: Some(json!({ "model": "{model}" })),
+            }),
+            unload: None,
+        });
+        cfg.engines = vec![engine.clone()];
+        let (cmd, _log) = FakeCmd::new();
+        let (mut http, hlog) = FakeHttp::new();
+        http.rule(
+            "POST http://localhost:8082/internal/warm/some-model",
+            vec![ho(200, "{}")],
+        );
+        let ctrl = controller(cfg, cmd, http, FakeClock::default());
+        ctrl.load_model(&engine, "some-model").unwrap();
+        let calls = hlog.lock().unwrap().clone();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0],
+            "POST http://localhost:8082/internal/warm/some-model {\"model\":\"some-model\"}"
+        );
+    }
+
+    #[test]
+    fn a_systemd_only_engine_gets_an_honest_error() {
+        // The systemctl adapter is 4.4's follow-up; until then the error has
+        // to say so, not "no launchd label configured".
+        let (mut cfg, mut engine, _dir) = swap_fixture("systemd-only");
+        engine.service = crate::config::Service {
+            launchd: None,
+            systemd: Some("llama-server".into()),
+        };
+        cfg.engines = vec![engine.clone()];
+        let (cmd, _log) = FakeCmd::new();
+        let ctrl = controller(cfg, cmd, FakeHttp::new().0, FakeClock::default());
+        let err = ctrl.start(&engine).unwrap_err().to_string();
+        assert!(err.contains("systemctl adapter"), "{err}");
     }
 
     #[test]

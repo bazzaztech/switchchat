@@ -52,11 +52,18 @@ never shadows your engines.
 | `name` / `short` | display name / picker abbreviation |
 | `host` / `port` | engine address — `localhost` ⇒ start/stop controls on; a LAN host ⇒ chat + status only |
 | `models` | `"api"` = discover via `/v1/models`; or `{file, current_key_file}` for a registry-driven engine |
-| `service` | optional `launchd` / `systemd` unit labels for the controls |
+| `state` | optional dialect overrides — `status_path` for the load-state report; `load`/`unload` path+body templates (`{model}` expands); absent ⇒ known shapes auto-probed |
+| `service` | optional `launchd` / `systemd` unit labels for the controls (systemd adapter lands with 4.4) |
 | `log` | optional engine log path (surfaced in errors and status) |
 | `post_swap` | optional commands run after a successful model swap |
 | `api_key_file` | optional — first line is the engine API key (server-side) |
 | `token_file` | optional — shared LAN token, generated on first run |
+
+The model *list* is whatever `/v1/models` reports; the *state* (green/grey
+dots) needs a dialect: the llama.cpp router's inline `status.value`, oMLX's
+`/v1/models/status` report, or a registry source. An engine that speaks none
+of these still lists — its models just stay cold. A `state` block lets any
+engine declare its own.
 
 The full schema — tool planes, builtin search/fetch, remote engines — is in
 [`docs/design.md`](docs/design.md) §3. An engine that's down, or a file that

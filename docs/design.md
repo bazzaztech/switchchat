@@ -188,6 +188,13 @@ the paths tried and the one-line recipe instead of a bare IO error.
       "port": 8081,
       "models": "api",                        // + admin endpoint for resident state (§4.2, build-time)
       "service": { "launchd": "com.local.omlx-server" },
+      // optional state-dialect overrides (§4.2) — absent ⇒ the known shapes
+      // are probed (status_path defaults to /v1/models/status; load/unload
+      // try the router shape, then the oMLX shape)
+      // "state": {
+      //   "load":   { "path": "/internal/warm/{model}", "body": { "model": "{model}" } },
+      //   "unload": { "path": "/internal/cool/{model}", "body": { "model": "{model}" } }
+      // }
       "log": "~/ai/logs/omlx.log"
     },
     {
@@ -215,6 +222,7 @@ the paths tried and the one-line recipe instead of a bare IO error.
 | `host` | `localhost`/local ⇒ **local** (controls enabled); a LAN/IP ⇒ **remote** (chat + status only) |
 | `port` | engine port |
 | `models` | `"api"` = discover from `/v1/models`; or `{file, current_key_file}` = registry-driven (Splash) |
+| `state` | optional state-dialect overrides (§4.2) — `status_path` for the load-state report; `load`/`unload` `{path, body}` templates (`{model}` expands); absent ⇒ the known shapes are probed |
 | `service` | Controller seam labels — `launchd` and/or `systemd`; absent ⇒ no controls |
 | `post_swap` | commands run after a successful model swap (pi-sync) |
 | `log` | engine log path (shown in errors / `status`) |
@@ -269,6 +277,26 @@ State resolution per engine:
 - **Splash** — the registry file lists all models; the *served* one is resolved from
   `current_key_file` → registry default, cross-checked against `/v1/models`. Served
   = green; the rest = `registry`.
+
+**States as data.** The three shapes above are the *defaults*, probed
+opportunistically — an engine that speaks none of them still lists (via
+`/v1/models`), every model just stays cold. An engine with a different dialect
+declares it per engine, the tools plane's rule (config override, then known
+shapes):
+
+```jsonc
+"state": {
+  "status_path": "/admin/loads",              // the load-state report overlaid on the list
+  "load":   { "path": "/internal/warm/{model}", "body": { "model": "{model}" } },
+  "unload": { "path": "/internal/cool/{model}", "body": { "model": "{model}" } }
+}
+```
+
+`{model}` expands in the path and in any string inside the body; no body ⇒ an
+empty body (the oMLX style). An explicit endpoint is one POST — no probing.
+Absent: the overlay probes `/v1/models/status` (oMLX shape), and load/unload
+try the router shape, then the oMLX shape. The router's inline `status.value`
+stays auto — a field probe, harmless everywhere else.
 
 ### 4.3 The Splash switch-gate
 

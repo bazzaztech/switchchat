@@ -95,12 +95,69 @@ pub struct Engine {
     pub models: ModelSource,
     #[serde(default)]
     pub service: Service,
+    /// State-dialect overrides (design.md §4.2) — the tools plane's rule:
+    /// known shapes are the defaults, config wins when an engine differs.
+    #[serde(default)]
+    pub state: Option<StateConfig>,
     #[serde(default)]
     pub log: Option<String>,
     #[serde(default)]
     pub post_swap: Vec<String>,
     #[serde(default)]
     pub tools: Option<EngineTools>,
+}
+
+/// Per-engine state-dialect overrides: the load-state report path and the
+/// load/unload endpoints. Absent ⇒ the auto dialects (oMLX's
+/// `/v1/models/status` overlay; router-then-oMLX load/unload probing).
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+pub struct StateConfig {
+    #[serde(default = "default_status_path")]
+    pub status_path: String,
+    #[serde(default)]
+    pub load: Option<StateEndpoint>,
+    #[serde(default)]
+    pub unload: Option<StateEndpoint>,
+}
+
+fn default_status_path() -> String {
+    "/v1/models/status".into()
+}
+
+/// One load/unload endpoint: a path template and an optional body template.
+/// `{model}` expands in the path and in any string inside the body; no body
+/// configured ⇒ an empty body (the oMLX style).
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct StateEndpoint {
+    pub path: String,
+    #[serde(default)]
+    pub body: Option<serde_json::Value>,
+}
+
+impl StateEndpoint {
+    /// `(path, body)` with `{model}` expanded.
+    pub fn render(&self, model: &str) -> (String, String) {
+        let path = self.path.replace("{model}", model);
+        let body = match &self.body {
+            None => String::new(),
+            Some(v) => serde_json::to_string(&expand_model(v, model)).unwrap_or_default(),
+        };
+        (path, body)
+    }
+}
+
+fn expand_model(v: &serde_json::Value, model: &str) -> serde_json::Value {
+    use serde_json::Value;
+    match v {
+        Value::String(s) => Value::String(s.replace("{model}", model)),
+        Value::Array(a) => Value::Array(a.iter().map(|x| expand_model(x, model)).collect()),
+        Value::Object(o) => Value::Object(
+            o.iter()
+                .map(|(k, x)| (k.clone(), expand_model(x, model)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 impl Engine {
@@ -355,6 +412,31 @@ mod tests {
         assert_eq!(paths.len(), 2);
         assert!(paths[0].ends_with(".config/switchchat/engines.json"));
         assert_eq!(paths[1], PathBuf::from("engines.json"));
+    }
+
+    #[test]
+    fn state_block_parses_and_renders() {
+        let cfg = real_config();
+        let omlx = by_name(&cfg)["OMLX"];
+        let state = omlx.state.as_ref().expect("OMLX carries a state block");
+        assert_eq!(state.status_path, "/v1/models/status");
+        // A body-less endpoint: the oMLX style — expanded path, empty body.
+        let (path, body) = state.load.as_ref().unwrap().render("qwen-3b-4090");
+        assert_eq!(path, "/v1/models/qwen-3b-4090/load");
+        assert_eq!(body, "");
+        // A body template expands {model} at any depth; no template ⇒ "".
+        let ep = StateEndpoint {
+            path: "/internal/warm/{model}".into(),
+            body: Some(serde_json::json!({ "model": "{model}", "opts": { "tag": "{model}" } })),
+        };
+        let (path, body) = ep.render("qwen-3b-4090");
+        assert_eq!(path, "/internal/warm/qwen-3b-4090");
+        assert_eq!(
+            body,
+            r#"{"model":"qwen-3b-4090","opts":{"tag":"qwen-3b-4090"}}"#
+        );
+        // Engines without a state block: None — the auto dialects apply.
+        assert!(by_name(&cfg)["LLAMA.CPP"].state.is_none());
     }
 
     #[test]

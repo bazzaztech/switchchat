@@ -460,6 +460,7 @@ mod tests {
             port,
             models: ModelSource::Api("/v1/models".into()),
             service: Service::default(),
+            state: None,
             log: None,
             post_swap: vec![],
             tools: None,
