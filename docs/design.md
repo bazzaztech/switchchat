@@ -539,11 +539,17 @@ introduces its tools; the owner decides which of them run on switchchat.
 The drawer's tools section configures the builtin (SearXNG url — which
 enables `web_search` — and the fetch cap; both ride on the tool endpoints
 and win over engines.json, which stays the headless default). Each engine
-card lists what the resolver offers *that engine, right now*, with a
-dropdown and an Override button per tool: pick `switchchat search` or
-`switchchat fetch`, click. The map (`{tool_name: kind}`) is **global** —
-the screen is per-engine (discovery), the routing is machine-wide, because
-the same tool name reached via a sibling resolves the same way.
+card lists what the resolver offers *that engine, right now*; the
+`engine / switchchat search / switchchat fetch` select saves on change —
+the dropdown is the control, like every other field in the drawer.
+
+The routing map is **per engine**: `{engine: {tool_name: kind}}`. The
+override is a statement about *this engine's* tool — chats on this engine,
+this tool runs on switchchat — regardless of which plane actually executes
+it. The same tool name reached via a sibling can route differently per
+engine, and that's the point: per-engine A/B on the executor. Scoping is
+free — both tool endpoints already name the engine, so the map arrives
+pre-scoped in the query and the server needs no knowledge of it.
 
 **The floor: armed search joins every list.** Routing alone leaves a gap —
 the override map routes tools the engine *exposes*, and an engine that
@@ -562,10 +568,10 @@ its name, description, and parameters (richer than the builtin's; `url` /
 `query` are the one argument both speak), and execution of the named tool
 moves to the builtin executor — planes skipped for that name. No definition
 swap, no name collision: the map is keyed on the exact name the model
-calls. An override for a tool the engine stopped exposing is inert; a down
-engine lists nothing to override. The `search` option stays disabled until
-a SearXNG url is set — the dependency is visible where the decision is
-made.
+calls. A stale entry for a tool the engine stopped exposing is inert; a
+down engine lists nothing to route. The `search` option stays disabled
+until a SearXNG url is set — the dependency is visible where the decision
+is made.
 
 **v2 — the MCP host.** The builtin tier sits behind an executor seam; a
 switchchat-side MCP stdio host (spawning arbitrary servers from config, the

@@ -250,26 +250,25 @@ async function main() {
     [...d.querySelectorAll(".engine-tools .t-name")].map((n) => n.textContent).join(","),
   );
   if (toolRow) {
-    toolRow.querySelector(".t-kind").value = "fetch";
-    toolRow.querySelector(".t-override").click();
-    await new Promise((r) => setTimeout(r, 60)); // the row re-fills async
+    // Select-and-save — the dropdown is the control, like every other
+    // field in the drawer. The map is per-engine: the first card is the
+    // first catalog engine.
+    const eng = toolRow.closest(".engine-tools").dataset.tools;
+    const sel = toolRow.querySelector(".t-kind");
+    sel.value = "fetch";
+    sel.dispatchEvent(new w.Event("change", { bubbles: true }));
     check(
-      "override commits the routing map",
-      w.eval("(state.settings.tool_overrides || {}).fetch_fetch") === "fetch",
+      "the select routes the tool for its engine",
+      w.eval(`(state.settings.tool_overrides["${eng}"] || {}).fetch_fetch`) ===
+        "fetch",
       JSON.stringify(w.eval("state.settings.tool_overrides || {}")),
     );
-    check(
-      "the overridden row shows its routing",
-      d.querySelector(".engine-tools .t-badge")?.textContent.includes("fetch") ===
-        true,
-    );
     // "engine" clears: the dropdown's default option removes the entry.
-    const row2 = d.querySelector(".engine-tools .tool-row");
-    row2.querySelector(".t-kind").value = "";
-    row2.querySelector(".t-override").click();
+    sel.value = "";
+    sel.dispatchEvent(new w.Event("change", { bubbles: true }));
     check(
-      "the engine option clears the override",
-      !w.eval("(state.settings.tool_overrides || {}).fetch_fetch"),
+      "the engine option clears the routing",
+      !w.eval(`(state.settings.tool_overrides["${eng}"] || {}).fetch_fetch`),
       JSON.stringify(w.eval("state.settings.tool_overrides || {}")),
     );
   }

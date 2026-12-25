@@ -205,6 +205,12 @@
   - **deps:** 4.16
   - **✓ 2026-06-12** — `with_builtin_search` on the tier-1/2 returns; the drawer renders builtin-named rows as a `switchchat` badge. 1 new Rust test (armed join, unarmed absent, plane's own dedups); 73 total. design.md §4.10 records the floor.
 
+- [x] **4.18 · per-engine routing, select-and-save**
+  - **Do:** the owner: "there should be an override for each engine — the user may want to override for one engine only" + "remove the override button; select the option and it auto-saves." Neither is overthinking. Per-engine is nearly free because both tool endpoints already name the engine: the map nests one level (`{engine: {tool: kind}}`), `toolQuery(engine)` scopes the query, and the server needs no knowledge of it — the overrides arrive pre-scoped. The semantics get more honest: the override is a statement about *this engine's* tool, and the same tool name reached via a sibling can route differently per engine (per-engine A/B on the executor). The button was the drawer's outlier — every other field saves on change; the dropdown is the control.
+  - **Done when:** the map nests per engine; select-change routes (and "engine" clears) with no button; the badge disappears (the select *is* the state); webcheck proves the select path.
+  - **deps:** 4.17
+  - **✓ 2026-06-12** — `toolQuery(engine)`, nested map, select `onchange` handlers in `fillEngineTools`, delegated override handler deleted, drawer note reworded. Zero Rust changes. webcheck 4e reworked: select-change commits/clears against `tool_overrides[engine]`. design.md §4.10 records the per-engine map.
+
 - [ ] **4.4 · packaging & release**
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.

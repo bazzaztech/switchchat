@@ -748,17 +748,20 @@ function regenerate() {
 const toolsCache = {};
 
 /// The builtin tool config riding on the tool endpoints (§4.10): the
-/// SearXNG URL, the fetch cap, and the user-authored override map. The
-/// request wins over engines.json. The override map routes *execution* —
-/// the engine's definitions stay as they are; the named tool just runs on
-/// switchchat's builtin instead of the engine's plane.
-function toolQuery() {
+/// SearXNG URL, the fetch cap, and the override map — **per engine**:
+/// `{engine: {tool_name: kind}}`. The request wins over engines.json.
+/// The map routes *execution* — the engine's definitions stay as they are;
+/// the named tool just runs on switchchat's builtin instead of the
+/// engine's plane. Scoping to the engine is free: both tool endpoints
+/// already name it, so the overrides arrive pre-scoped in the query.
+function toolQuery(engine) {
   const s = state.settings;
   const p = new URLSearchParams();
   const url = (s.searxng_url || "").trim();
   if (url) p.set("search_url", url);
   if (s.fetch_max) p.set("fetch_max", String(s.fetch_max));
-  const ov = Object.entries(s.tool_overrides || {}).filter(([, k]) => k);
+  const ovr = s.tool_overrides?.[engine] || {};
+  const ov = Object.entries(ovr).filter(([, k]) => k);
   if (ov.length) p.set("overrides", ov.map(([n, k]) => `${n}:${k}`).join(","));
   const qs = p.toString();
   return qs ? `?${qs}` : "";
@@ -771,7 +774,7 @@ async function fetchTools(engine) {
   if (toolsCache[ck]) return toolsCache[ck];
   const miss = { engine, source: "", tools: [] };
   try {
-    const res = await fetch(`/api/engines/${encodeURIComponent(engine)}/tools${toolQuery()}`, { headers: authHeaders() });
+    const res = await fetch(`/api/engines/${encodeURIComponent(engine)}/tools${toolQuery(engine)}`, { headers: authHeaders() });
     if (!res.ok) return (toolsCache[ck] = miss);
     const v = await res.json();
     return (toolsCache[ck] = { engine: v.engine || engine, source: v.source || "", tools: v.tools || [] });
@@ -877,7 +880,7 @@ async function dispatch(t) {
         try { args = JSON.parse(call.arguments || "{}"); } catch {}
         let result = { content: "tool failed", is_error: true };
         try {
-          const r = await fetch(`/api/engines/${encodeURIComponent(t.engine)}/tool-execute${toolQuery()}`, {
+          const r = await fetch(`/api/engines/${encodeURIComponent(t.engine)}/tool-execute${toolQuery(t.engine)}`, {
             method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" },
             body: JSON.stringify({ tool: call.name, arguments: args }), signal: ctl.signal,
           });
@@ -1798,12 +1801,14 @@ function renderSetEngines() {
   for (const e of catalog.engines) fillEngineTools(e.name);
 }
 
-/// Fill one engine card's tools list. The screen is per-engine (discovery:
-/// this engine's tools, as they resolve today); the override map it writes
-/// is global (routing: keyed on the tool name, applied wherever that name
-/// appears — the same tool reached via a sibling resolves the same way).
-/// A down engine shows nothing to override, and an override for a tool the
-/// engine stopped exposing is inert — both degrade to no-ops.
+/// Fill one engine card's tools list. The card and the map are both
+/// per-engine: the override is a statement about *this engine's* tool —
+/// chats on this engine, this tool runs on switchchat — regardless of
+/// which plane actually executes it (the same tool name reached via a
+/// sibling can route differently per engine; that's the point). The select
+/// saves on change, like every other field in the drawer. A down engine
+/// shows nothing to override, and a stale map entry for a tool the engine
+/// stopped exposing is inert — both degrade to no-ops.
 async function fillEngineTools(name) {
   const box = document.querySelector(`.engine-tools[data-tools="${name}"]`);
   if (!box) return;
@@ -1815,19 +1820,17 @@ async function fillEngineTools(name) {
     box.innerHTML = `<span class="drawer-note">no tools exposed</span>`;
     return;
   }
-  const ovr = state.settings.tool_overrides || {};
-  const searchOn = !!(state.settings.searxng_url || "").trim();
+  const ovr = state.settings.tool_overrides?.[name] || {};
   box.innerHTML =
     `<div class="engine-tools-label">tools${v.source ? ` · via ${esc(v.source)}` : ""}</div>` +
     tools
       .map((t) => {
         const fname = t.function?.name || "?";
         const desc = t.function?.description || "";
-        const cur = ovr[fname] || "";
         // The merged builtin (web_search, armed by the SearXNG url) is
-        // already switchchat's — no routing controls to set. A plane that
-        // exposes its own web_search dedups before the merge, so a
-        // builtin-named row here is always the builtin's.
+        // already switchchat's — no routing to set. A plane that exposes
+        // its own web_search dedups before the merge, so a builtin-named
+        // row here is always the builtin's.
         const builtin = fname === "web_search" || fname === "web_fetch";
         return `<div class="tool-row">
         <span class="t-name" title="${esc(desc)}">${esc(fname)}</span>
@@ -1836,37 +1839,31 @@ async function fillEngineTools(name) {
             ? `<span class="t-badge">switchchat</span>`
             : `<select class="t-kind" data-tool="${esc(fname)}">
           <option value="">engine</option>
-          <option value="search"${searchOn ? "" : " disabled"}>switchchat search</option>
+          <option value="search"${(state.settings.searxng_url || "").trim() ? "" : " disabled"}>switchchat search</option>
           <option value="fetch">switchchat fetch</option>
-        </select>
-        <button class="op-btn t-override" data-tool="${esc(fname)}" data-engine="${esc(name)}">${cur ? "update" : "override"}</button>
-        ${cur ? `<span class="t-badge">→ ${esc(cur)}</span>` : ""}`
+        </select>`
         }
       </div>`;
       })
       .join("");
   box.querySelectorAll(".t-kind").forEach((sel) => {
     sel.value = ovr[sel.dataset.tool] || "";
+    sel.onchange = () => {
+      const all = { ...(state.settings.tool_overrides || {}) };
+      const e = { ...(all[name] || {}) };
+      if (sel.value) e[sel.dataset.tool] = sel.value;
+      else delete e[sel.dataset.tool];
+      all[name] = e;
+      state.settings.tool_overrides = all;
+      persistSettings();
+    };
   });
 }
 
 // Delegated: cards rebuild on every poll, so the listener lives on the
-// container, not on buttons that come and go. Two jobs: engine ops
-// (data-op) and the user-authored tool routing (§4.10) — the dropdown picks
-// the builtin kind, the click commits it. "engine" clears the override.
+// container, not on buttons that come and go. Engine ops (data-op); the
+// tool routing saves from its own select handlers (fillEngineTools).
 $setEngines.addEventListener("click", (e) => {
-  const ovrBtn = e.target.closest(".t-override");
-  if (ovrBtn) {
-    const tool = ovrBtn.dataset.tool;
-    const kind = ovrBtn.closest(".tool-row").querySelector(".t-kind").value;
-    const ovr = { ...(state.settings.tool_overrides || {}) };
-    if (kind) ovr[tool] = kind;
-    else delete ovr[tool];
-    state.settings.tool_overrides = ovr;
-    persistSettings();
-    fillEngineTools(ovrBtn.dataset.engine);
-    return;
-  }
   const btn = e.target.closest("[data-op]");
   if (!btn || engineOp) return;
   const { op, engine, model, key } = btn.dataset;
