@@ -745,15 +745,24 @@ function regenerate() {
 /// engine's definitions, attach them, and when a round ends in tool_calls,
 /// execute each call via /tool-execute, append the results as role:"tool"
 /// messages, and re-send — capped at 8 rounds; Stop aborts the whole loop.
-const toolsCache = {};
+let toolsCache = {};
+
+/// Drop every cached tool list. The cache key is engine + query — the
+/// token isn't in it — so a 401 miss would outlive a token correction and
+/// keep the drawer (and dispatch) tool-less until the query changed. Every
+/// place a token gets saved clears it.
+function clearToolsCache() {
+  toolsCache = {};
+}
 
 /// The builtin tool config riding on the tool endpoints (§4.10): the
-/// SearXNG URL, the fetch cap, and the override map — **per engine**:
-/// `{engine: {tool_name: kind}}`. The request wins over engines.json.
-/// The map routes *execution* — the engine's definitions stay as they are;
-/// the named tool just runs on switchchat's builtin instead of the
-/// engine's plane. Scoping to the engine is free: both tool endpoints
-/// already name it, so the overrides arrive pre-scoped in the query.
+/// SearXNG URL, the fetch cap, and the decision map — **per engine**:
+/// `{engine: {capability: source}}`, capability `search`|`fetch`, source
+/// `engine`|`switchchat`. The request wins over engines.json. The map is
+/// the user's decision about *which source does each capability on this
+/// engine* — it shapes the list the chat sees (the winner's definition);
+/// execution follows the name. Scoping to the engine is free: both tool
+/// endpoints already name it, so the map arrives pre-scoped in the query.
 function toolQuery(engine) {
   const s = state.settings;
   const p = new URLSearchParams();
@@ -769,11 +778,11 @@ function toolQuery(engine) {
 
 async function fetchTools(engine) {
   // Cache key: engine + the whole query — the list depends on the armed
-  // url (tier-3 gating, the merge) AND on per-engine suppression (the
-  // "engine" option on a builtin name).
+  // url (search gating) AND on the per-engine decisions (which source wins
+  // each capability).
   const ck = `${engine}|${toolQuery(engine)}`;
   if (toolsCache[ck]) return toolsCache[ck];
-  const miss = { engine, source: "", source_engine: null, tools: [] };
+  const miss = { engine, source: "", tools: [], plane: [], search_armed: false };
   try {
     const res = await fetch(`/api/engines/${encodeURIComponent(engine)}/tools${toolQuery(engine)}`, { headers: authHeaders() });
     if (!res.ok) return (toolsCache[ck] = miss);
@@ -781,8 +790,9 @@ async function fetchTools(engine) {
     return (toolsCache[ck] = {
       engine: v.engine || engine,
       source: v.source || "",
-      source_engine: v.source_engine || null,
       tools: v.tools || [],
+      plane: v.plane || [],
+      search_armed: !!v.search_armed,
     });
   } catch {
     return (toolsCache[ck] = miss);
@@ -862,6 +872,7 @@ async function dispatch(t) {
         if (token !== null && token.trim()) {
           state.settings.token = token.trim();
           persistSettings();
+          clearToolsCache();
           res = await fetch("/api/chat", { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body, signal: ctl.signal });
         }
       }
@@ -885,11 +896,24 @@ async function dispatch(t) {
         let args = {};
         try { args = JSON.parse(call.arguments || "{}"); } catch {}
         let result = { content: "tool failed", is_error: true };
+        const exBody = JSON.stringify({ tool: call.name, arguments: args });
         try {
-          const r = await fetch(`/api/engines/${encodeURIComponent(t.engine)}/tool-execute${toolQuery(t.engine)}`, {
+          const exUrl = `/api/engines/${encodeURIComponent(t.engine)}/tool-execute${toolQuery(t.engine)}`;
+          let r = await fetch(exUrl, {
             method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" },
-            body: JSON.stringify({ tool: call.name, arguments: args }), signal: ctl.signal,
+            body: exBody, signal: ctl.signal,
           });
+          // Same 401 recovery as the chat send — a token corrected between
+          // rounds must not silently turn every tool call into "tool failed".
+          if (r.status === 401) {
+            const token = await askToken();
+            if (token !== null && token.trim()) {
+              state.settings.token = token.trim();
+              persistSettings();
+              clearToolsCache();
+              r = await fetch(exUrl, { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: exBody, signal: ctl.signal });
+            }
+          }
           if (r.ok) result = await r.json();
         } catch (e) { if (e.name === "AbortError") throw e; }
         t.messages.push({ role: "tool", tool_call_id: call.id, name: call.name, content: result.content, ts: Date.now() });
@@ -1797,9 +1821,9 @@ function renderSetEngines() {
       html += `</div>`;
     }
     html += `</div>`;
-    // Tools: what the resolver offers this engine *right now* (definitions
-    // + source), filled asynchronously below. The user authors the routing:
-    // pick a tool, choose the builtin, click override.
+    // Tools: the engine's plane candidates and switchchat's capabilities,
+    // filled asynchronously below. The capability rows carry the user's
+    // per-engine decision; the engine's remaining tools ride as plain rows.
     html += `<div class="engine-tools" data-tools="${esc(e.name)}"></div>`;
     html += `</div>`;
   }
@@ -1807,82 +1831,82 @@ function renderSetEngines() {
   for (const e of catalog.engines) fillEngineTools(e.name);
 }
 
-/// Fill one engine card's tools list. The card and the map are both
-/// per-engine: the override is a statement about *this engine's* tool —
-/// chats on this engine, this tool runs on switchchat — regardless of
-/// which plane actually executes it (the same tool name reached via a
-/// sibling can route differently per engine; that's the point). The select
-/// saves on change, like every other field in the drawer. A down engine
-/// shows nothing to override, and a stale map entry for a tool the engine
-/// stopped exposing is inert — both degrade to no-ops.
+/// Fill one engine card's tools. The card answers one question per
+/// capability — *who does search here, who does fetch* — and the engine's
+/// remaining tools ride as plain rows. A capability row's select is the
+/// user's decision (saved per engine); the chat sees the winner.
+///
+/// Rows render from the engine's own plane (`v.plane`) and switchchat's
+/// armed state — never from the resolved list — so a row never disappears
+/// when a decision empties the capability (the old one-way door: "engine"
+/// on a builtin name dropped the tool from the list, and the row carrying
+/// the flip back went with it). The fetch row always exists — switchchat
+/// supplies fetch unconditionally.
 async function fillEngineTools(name) {
   const box = document.querySelector(`.engine-tools[data-tools="${name}"]`);
   if (!box) return;
   const v = await fetchTools(name);
   // The drawer may have re-rendered (or closed) while we fetched.
   if (!box.isConnected) return;
-  const tools = v.tools || [];
-  if (!tools.length) {
-    box.innerHTML = `<span class="drawer-note">no tools exposed</span>`;
-    return;
-  }
   const ovr = state.settings.tool_overrides?.[name] || {};
-  const searchOn = !!(state.settings.searxng_url || "").trim();
-  box.innerHTML =
-    // The label names the source when the list is borrowed — the card's
-    // tools belong to another engine's plane; "from LLAMA.CPP" says whose
-    // uptime governs this list. The card's own engine (or the builtin
-    // floor): plain "tools".
-    `<div class="engine-tools-label">tools${
-      v.source === "sibling" && v.source_engine ? ` · from ${esc(v.source_engine)}` : ""
-    }</div>` +
-    tools
-      .map((t) => {
-        const fname = t.function?.name || "?";
-        const desc = t.function?.description || "";
-        // The options come from the tool's own schema, not its name: a
-        // `url` parameter means builtin fetch can do this tool; a `query`
-        // parameter means builtin search can. A tool with neither has
-        // nothing to route to — no dropdown. Builtin rows (switchchat's
-        // own names) know their kind, and their "engine" option is the
-        // off switch: the engine's side of the row, empty where the
-        // engine exposes no such tool (a plane that later exposes its own
-        // search turns the row into a plane row, and "engine" is real).
-        const builtin = fname === "web_search" || fname === "web_fetch";
-        const params = t.function?.parameters?.properties || {};
-        let control;
-        if (builtin) {
-          const kind = fname === "web_fetch" ? "fetch" : "search";
-          control = `<select class="t-kind" data-tool="${esc(fname)}">
-          <option value="engine">off</option>
-          <option value="${kind}">switchchat ${kind}</option>
-        </select>`;
-        } else if ("url" in params || "query" in params) {
-          control = `<select class="t-kind" data-tool="${esc(fname)}">
-          <option value="">engine</option>
-          ${"url" in params ? `<option value="fetch">switchchat fetch</option>` : ""}
-          ${"query" in params ? `<option value="search"${searchOn ? "" : " disabled"}>switchchat search</option>` : ""}
-        </select>`;
-        } else {
-          control = `<span class="t-engine-only">engine</span>`;
-        }
-        return `<div class="tool-row">
-        <span class="t-name" title="${esc(desc)}">${esc(fname)}</span>
-        ${control}
-      </div>`;
-      })
-      .join("");
-  box.querySelectorAll(".t-kind").forEach((sel2) => {
-    const tool = sel2.dataset.tool;
-    const isBuiltin = tool === "web_search" || tool === "web_fetch";
-    // Builtin rows default to switchchat (the entry absent means the
-    // merge/builtin already runs there); plane rows default to "engine".
-    sel2.value = ovr[tool] || (isBuiltin ? (tool === "web_fetch" ? "fetch" : "search") : "");
-    sel2.onchange = () => {
+  const plane = v.plane || [];
+  // The candidates: a `query`-parameter plane tool *is* the search
+  // capability, a `url`-parameter tool *is* fetch — schema, not name.
+  const isSearch = (d) => !!d?.function?.parameters?.properties?.query;
+  const isFetch = (d) => !!d?.function?.parameters?.properties?.url;
+  const planeSearch = plane.find(isSearch);
+  const planeFetch = plane.find(isFetch);
+  const armed = !!v.search_armed;
+
+  const row = (label, desc, control) =>
+    `<div class="tool-row">
+      <span class="t-name" title="${esc(desc)}">${esc(label)}</span>
+      ${control}
+    </div>`;
+  const capSelect = (cap, cur, engineOn, switchOn) =>
+    `<select class="t-kind" data-cap="${cap}">
+      <option value="engine"${engineOn ? "" : " disabled"}${cur === "engine" ? " selected" : ""}>engine</option>
+      <option value="switchchat"${switchOn ? "" : " disabled"}${cur === "switchchat" ? " selected" : ""}>switchchat ${cap}</option>
+    </select>`;
+
+  let html = `<div class="engine-tools-label">tools</div>`;
+  // Search: the row exists when either side can do it.
+  if (planeSearch || armed) {
+    const cur = ovr.search || (planeSearch ? "engine" : "switchchat");
+    const useEngine = cur === "engine" && !!planeSearch;
+    html += row(
+      useEngine ? planeSearch.function.name : "web_search",
+      useEngine ? planeSearch.function.description : "Search the web via SearXNG.",
+      capSelect("search", cur, !!planeSearch, armed),
+    );
+  }
+  // Fetch: switchchat supplies it unconditionally, so the row always exists.
+  {
+    const cur = ovr.fetch || (planeFetch ? "engine" : "switchchat");
+    const useEngine = cur === "engine" && !!planeFetch;
+    html += row(
+      useEngine ? planeFetch.function.name : "web_fetch",
+      useEngine ? planeFetch.function.description : "Fetch a URL and return its text content.",
+      capSelect("fetch", cur, !!planeFetch, true),
+    );
+  }
+  // The engine's remaining tools ride as they are — nothing to decide.
+  for (const d of plane) {
+    if (isSearch(d) || isFetch(d)) continue;
+    html += row(
+      d.function?.name || "?",
+      d.function?.description || "",
+      `<span class="t-engine-only">engine</span>`,
+    );
+  }
+  box.innerHTML = html;
+
+  box.querySelectorAll(".t-kind").forEach((sel) => {
+    const cap = sel.dataset.cap;
+    sel.onchange = () => {
       const all = { ...(state.settings.tool_overrides || {}) };
       const e = { ...(all[name] || {}) };
-      if (sel2.value) e[sel2.dataset.tool] = sel2.value;
-      else delete e[sel2.dataset.tool];
+      e[cap] = sel.value;
       all[name] = e;
       state.settings.tool_overrides = all;
       persistSettings();
@@ -1956,6 +1980,10 @@ document.addEventListener("keydown", (e) => {
 $setToken.onchange = () => {
   state.settings.token = $setToken.value.trim();
   persistSettings();
+  // A 401 miss would otherwise outlive the token correction (the cache key
+  // carries no token): clear it and refill the cards now.
+  clearToolsCache();
+  for (const e of catalog?.engines || []) fillEngineTools(e.name);
 };
 // Per-thread scope: when checked, the four params write to the active
 // thread's overrides (dispatch reads thread first, global second); else global.

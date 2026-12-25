@@ -217,11 +217,12 @@ async function main() {
   d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
   check("Esc closes", cs("settings-overlay") === "none", cs("settings-overlay"));
 
-  // 4e. Tool routing (§4.10): the tools section configures the builtin
-  // (SearXNG url, fetch cap — machine-level, rides on the tool endpoints);
-  // each engine card lists what the resolver offers *now*, and Override
-  // commits the routing map. Live server: the engines expose fetch_fetch
-  // (llama.cpp's plane, borrowed via siblings where applicable).
+  // 4e. Tools (§4.10): two actors — the engine's plane, or switchchat.
+  // The tools section configures switchchat's side (SearXNG url, fetch
+  // cap — machine-level, rides on the tool endpoints); each engine card's
+  // capability rows carry the per-engine decision (search/fetch →
+  // engine|switchchat). Live server: LLAMA.CPP's plane exposes
+  // fetch_fetch (a url-param tool = the fetch capability).
   d.getElementById("gear").click();
   d.getElementById("set-search-url").value = "http://sxg.test:8080";
   d.getElementById("set-search-url").dispatchEvent(
@@ -234,91 +235,115 @@ async function main() {
   );
   // The cards fill asynchronously (fetchTools per engine).
   await new Promise((r) => setTimeout(r, 400));
-  const toolRow = d.querySelector(".engine-tools .tool-row");
+  const firstBox = d.querySelector(".engine-tools");
+  const eng = firstBox?.dataset.tools || "LLAMA.CPP";
+  const rowOf = (cap) =>
+    [...firstBox.querySelectorAll(".tool-row")].find((r) =>
+      r.querySelector(`.t-kind[data-cap="${cap}"]`),
+    );
+  const searchRow = rowOf("search");
+  const fetchRow = rowOf("fetch");
+  const optsOf = (row) =>
+    row
+      ? [...row.querySelectorAll("option")].map((o) => [o.value, o.disabled])
+      : [];
   check(
-    "engine cards list the engine's tools",
-    !!toolRow,
-    d.querySelector(".engine-tools")?.innerHTML.slice(0, 120) || "(none)",
+    "the capability rows are controls",
+    !!searchRow && !!fetchRow,
+    firstBox?.innerHTML.slice(0, 120) || "(none)",
   );
-  // The floor (§4.10): search was armed a moment ago, so web_search joins
-  // the plane's list — an engine that exposes no search still offers one.
+  // Armed: the search row's switchchat option is live; with no plane
+  // search behind it, the decision defaults to switchchat's.
   check(
-    "the armed search joins the list",
-    [...d.querySelectorAll(".engine-tools .t-name")].some(
-      (n) => n.textContent === "web_search",
+    "the armed search row offers switchchat",
+    optsOf(searchRow).some(([v, dis]) => v === "switchchat" && !dis),
+    JSON.stringify(optsOf(searchRow)),
+  );
+  // The fetch row offers the engine's fetch (fetch_fetch) — live, since
+  // the plane exposes a url-param tool.
+  check(
+    "the fetch row offers the engine's fetch",
+    optsOf(fetchRow).some(([v, dis]) => v === "engine" && !dis),
+    JSON.stringify(optsOf(fetchRow)),
+  );
+  // Every card has a fetch row — switchchat supplies fetch unconditionally,
+  // so the row never depends on the engine.
+  check(
+    "every card has a fetch row",
+    [...d.querySelectorAll(".engine-tools")].every((box) =>
+      box.querySelector('.t-kind[data-cap="fetch"]'),
     ),
-    [...d.querySelectorAll(".engine-tools .t-name")].map((n) => n.textContent).join(","),
+    [...d.querySelectorAll(".engine-tools")]
+      .map((b) => b.dataset.tools)
+      .join(","),
   );
-  // The builtin row carries the dropdown — "engine" is the per-engine off
-  // switch: the engine does web_search here, and where it has no search,
-  // the tool leaves the list.
-  const eng2 = toolRow?.closest(".engine-tools")?.dataset.tools || "LLAMA.CPP";
-  const wsRow = [...d.querySelectorAll(".engine-tools .tool-row")].find(
-    (r) => r.querySelector(".t-name")?.textContent === "web_search",
-  );
+  // Two actors, one list per engine — no borrowed-source labels.
   check(
-    "the armed search row is a control, not a badge",
-    !!wsRow?.querySelector(".t-kind"),
-  );
-  // The options come from the tool's schema, not its name: the fetch tool
-  // offers fetch (it has a `url` parameter), never search.
-  const fetchRow = [...d.querySelectorAll(".engine-tools .tool-row")].find(
-    (r) => r.querySelector(".t-name")?.textContent === "fetch_fetch",
-  );
-  const fetchKinds = fetchRow
-    ? [...fetchRow.querySelectorAll("option")].map((o) => o.value)
-    : [];
-  check(
-    "the fetch row offers fetch, not search",
-    fetchKinds.includes("fetch") && !fetchKinds.includes("search"),
-    fetchKinds.join(","),
-  );
-  // The borrowed card names its source: SPLASH/OMLX tools belong to
-  // llama.cpp's plane, so their label says so.
-  check(
-    "the borrowed card names its source",
-    [...d.querySelectorAll(".engine-tools-label")].some((n) =>
+    "no borrowed labels",
+    ![...d.querySelectorAll(".engine-tools-label")].some((n) =>
       /from\s+\S/.test(n.textContent),
     ),
-    [...d.querySelectorAll(".engine-tools-label")].map((n) => n.textContent).join(" | "),
+    [...d.querySelectorAll(".engine-tools-label")]
+      .map((n) => n.textContent)
+      .join(" | "),
   );
-  if (wsRow) {
-    const wsSel = wsRow.querySelector(".t-kind");
-    wsSel.value = "engine";
-    wsSel.dispatchEvent(new w.Event("change", { bubbles: true }));
-    const after = await w.eval(`fetchTools(${JSON.stringify(eng2)})`);
+  // The decision shapes the list and saves per engine.
+  const fetchSel = fetchRow?.querySelector(".t-kind");
+  if (fetchSel) {
+    fetchSel.value = "switchchat";
+    fetchSel.dispatchEvent(new w.Event("change", { bubbles: true }));
     check(
-      "the engine option suppresses the armed search",
-      !after.tools.some((t) => t.function.name === "web_search"),
+      "the decision saves per engine",
+      w.eval(`(state.settings.tool_overrides["${eng}"] || {}).fetch`) ===
+        "switchchat",
+      JSON.stringify(w.eval("state.settings.tool_overrides || {}")),
+    );
+    const after = await w.eval(`fetchTools(${JSON.stringify(eng)})`);
+    check(
+      "the decision shapes the list",
+      after.tools.some((t) => t.function.name === "web_fetch") &&
+        !after.tools.some((t) => t.function.name === "fetch_fetch"),
       after.tools.map((t) => t.function.name).join(","),
     );
-    // Restore for the sections that follow.
-    wsSel.value = "search";
-    wsSel.dispatchEvent(new w.Event("change", { bubbles: true }));
-    await w.eval(`fetchTools(${JSON.stringify(eng2)})`);
+    // The row renders from the capabilities, never the resolved list —
+    // it survives the decision emptying the engine's side (the old
+    // one-way door).
+    await w.eval(`fillEngineTools(${JSON.stringify(eng)})`);
+    check(
+      "the fetch row survives the decision",
+      !!rowOf("fetch") &&
+        rowOf("fetch")?.querySelector(".t-name")?.textContent === "web_fetch",
+      rowOf("fetch")?.querySelector(".t-name")?.textContent || "(gone)",
+    );
+    // Restore.
+    fetchSel.value = "engine";
+    fetchSel.dispatchEvent(new w.Event("change", { bubbles: true }));
+    check(
+      "the engine decision saves too",
+      w.eval(`(state.settings.tool_overrides["${eng}"] || {}).fetch`) ===
+        "engine",
+      JSON.stringify(w.eval("state.settings.tool_overrides || {}")),
+    );
   }
-  if (toolRow) {
-    // Select-and-save — the dropdown is the control, like every other
-    // field in the drawer. The map is per-engine: the first card is the
-    // first catalog engine.
-    const eng = toolRow.closest(".engine-tools").dataset.tools;
-    const sel = toolRow.querySelector(".t-kind");
-    sel.value = "fetch";
-    sel.dispatchEvent(new w.Event("change", { bubbles: true }));
+  // Search → engine on an engine with no plane search: the capability
+  // leaves the list, the row stays (the flip is reversible).
+  const searchSel = searchRow?.querySelector(".t-kind");
+  if (searchSel) {
+    searchSel.value = "engine";
+    searchSel.dispatchEvent(new w.Event("change", { bubbles: true }));
+    const after2 = await w.eval(`fetchTools(${JSON.stringify(eng)})`);
     check(
-      "the select routes the tool for its engine",
-      w.eval(`(state.settings.tool_overrides["${eng}"] || {}).fetch_fetch`) ===
-        "fetch",
-      JSON.stringify(w.eval("state.settings.tool_overrides || {}")),
+      "the engine decision empties the capability",
+      !after2.tools.some((t) => t.function.name === "web_search"),
+      after2.tools.map((t) => t.function.name).join(","),
     );
-    // "engine" clears: the dropdown's default option removes the entry.
-    sel.value = "";
-    sel.dispatchEvent(new w.Event("change", { bubbles: true }));
     check(
-      "the engine option clears the routing",
-      !w.eval(`(state.settings.tool_overrides["${eng}"] || {}).fetch_fetch`),
-      JSON.stringify(w.eval("state.settings.tool_overrides || {}")),
+      "the row survives the empty capability",
+      !!rowOf("search"),
+      rowOf("search")?.querySelector(".t-name")?.textContent || "(gone)",
     );
+    searchSel.value = "switchchat";
+    searchSel.dispatchEvent(new w.Event("change", { bubbles: true }));
   }
   // Leave the settings clean for the sections that follow.
   d.getElementById("set-search-url").value = "";

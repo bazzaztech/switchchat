@@ -171,7 +171,9 @@ fn pct_decode(s: &str) -> String {
 }
 
 /// Parse the builtin tool config from a query string (§4.10):
-/// `search_url=…&fetch_max=…&overrides=name:kind,name:kind`.
+/// `search_url=…&fetch_max=…&overrides=cap:source,cap:source` — the
+/// per-engine decision map, capability (`search`|`fetch`) → source
+/// (`engine`|`switchchat`).
 fn tool_config_from_query(q: &str) -> crate::tools::ToolConfig {
     let mut tc = crate::tools::ToolConfig::default();
     for pair in q.split('&') {
@@ -304,10 +306,13 @@ fn route(stream: &mut TcpStream, cfg: &Config, ctrl: &dyn Controller) {
     }
 }
 
-/// `GET /api/engines/:name/tools` — resolved definitions + source (§4.10).
-/// The request's tool config (search_url / fetch_max / overrides) shapes the
-/// builtin tier's definitions; the override map itself routes execution and
-/// leaves the list untouched.
+/// `GET /api/engines/:name/tools` — the resolved picture (§4.10). `tools`
+/// is what the chat sends: each capability's winner per the request's
+/// decision map (search_url / fetch_max ride along; the request wins over
+/// engines.json), plus the engine's remaining tools. `plane` is the engine's
+/// own definitions as they are — the drawer's candidates. `search_armed`
+/// is the effective SearXNG state (request or engines.json), so the drawer
+/// never guesses it from the browser's settings alone.
 fn tools_list(stream: &mut TcpStream, cfg: &Config, name: &str, query: &str) {
     let Some(engine) = cfg
         .engines
@@ -318,25 +323,26 @@ fn tools_list(stream: &mut TcpStream, cfg: &Config, name: &str, query: &str) {
         return;
     };
     let tc = tool_config_from_query(query);
-    let (defs, source, source_engine) =
-        crate::tools::list_tools(cfg, engine, &crate::tools::RealHttp, &tc);
+    let list = crate::tools::list_tools(cfg, engine, &crate::tools::RealHttp, &tc);
     json(
         stream,
         "200 OK",
         &json!({
             "engine": engine.name,
-            "source": source,
-            "source_engine": source_engine,
-            "tools": defs,
+            "source": list.source,
+            "tools": list.tools,
+            "plane": list.plane,
+            "search_armed": list.search_armed,
         })
         .to_string(),
     );
 }
 
 /// `POST /api/engines/:name/tool-execute` — `{tool, arguments}` →
-/// `{content, is_error, source}` (§4.10). The request's tool config wins
-/// over engines.json: the override map routes named tools to the builtin
-/// executor, which is built with the effective SearXNG URL.
+/// `{content, is_error, source}` (§4.10). Name-based: switchchat's tools
+/// run on the executor (built with the effective SearXNG URL and fetch
+/// cap — the request wins over engines.json), everything else on the
+/// engine's plane. The decision map shapes the list, not this.
 fn tool_execute(stream: &mut TcpStream, cfg: &Config, name: &str, body: &[u8], query: &str) {
     let Some(engine) = cfg
         .engines
@@ -353,8 +359,9 @@ fn tool_execute(stream: &mut TcpStream, cfg: &Config, name: &str, body: &[u8], q
     };
     let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
     let tc = tool_config_from_query(query);
-    let builtin = crate::tools::RealBuiltin {
+    let executor = crate::tools::BuiltinExecutor {
         searxng_url: crate::tools::effective_search_url(cfg, &tc),
+        fetch_max: crate::tools::effective_fetch_max(cfg, &tc),
     };
     let (content, is_error, source) = crate::tools::execute_tool(
         cfg,
@@ -362,7 +369,7 @@ fn tool_execute(stream: &mut TcpStream, cfg: &Config, name: &str, body: &[u8], q
         tool,
         &arguments,
         &crate::tools::RealHttp,
-        &builtin,
+        &executor,
         &tc,
     );
     json(stream, "200 OK", &json!({ "content": content, "is_error": is_error, "source": source, "engine": engine.name }).to_string());
@@ -1290,7 +1297,18 @@ mod tests {
         assert_eq!(status, 200, "{body}");
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["source"], "engine");
-        assert_eq!(v["tools"][0]["function"]["name"], "search");
+        // The plane rides as candidates; the resolved list is the engine's
+        // plain tool plus switchchat's fetch (the plane exposes no
+        // capability tools, and search is not armed).
+        assert_eq!(v["plane"][0]["function"]["name"], "search");
+        let names: Vec<&str> = v["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["web_fetch", "search"]);
+        assert_eq!(v["search_armed"], false);
 
         let (status, body) = post_json(
             server.port(),

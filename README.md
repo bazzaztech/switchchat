@@ -17,9 +17,10 @@ plugins, no upsell.
 ---
 
 > **Status:** Phases 0–3 and most of 4 are built (`serve`, `tui`, `status`,
-> `ctl`, the web UI, and the control endpoints); the tools plane (4.6/4.7)
-> and release packaging (4.4) are next. [`TODO.md`](TODO.md) is the status
-> ledger; [`docs/design.md`](docs/design.md) is the specification.
+> `ctl`, the web UI, the control endpoints, and the tools plane — two actors:
+> the engine's plane, or switchchat); release packaging (4.4) is next.
+> [`TODO.md`](TODO.md) is the status ledger; [`docs/design.md`](docs/design.md)
+> is the specification.
 
 ## Install
 
@@ -105,13 +106,13 @@ dots) needs a dialect: the llama.cpp router's inline `status.value`, oMLX's
 of these still lists — its models just stay cold. A `state` block lets any
 engine declare its own.
 
-**Tools** get the same three-tier resolution (engine plane → sibling →
-builtin) — and the settings drawer configures the builtin side: a SearXNG
-url (enables `web_search`), the fetch cap, and a per-tool **override**: each
-engine card lists the tools it exposes, and one click routes a tool's
-*execution* to switchchat's builtin instead of the engine's plane. The
-engine's definition is untouched — only who does the work changes. The url
-and cap ride on the tool requests and win over `engines.json` (§4.10).
+**Tools** have two actors — the engine's plane, or switchchat. Search and
+fetch are *capabilities*, and each has exactly one source per engine: the
+user's choice. The settings drawer configures switchchat's side (a SearXNG
+url — which enables `web_search` — and the fetch cap, riding on the tool
+requests and winning over `engines.json`), and each engine card's capability
+rows carry the per-engine decision: *engine | switchchat*, and the chat sees
+the winner. The engine's remaining tools ride as they are (§4.10).
 
 The full schema — tool planes, builtin search/fetch, remote engines — is in
 [`docs/design.md`](docs/design.md) §3. An engine that's down, or a file that

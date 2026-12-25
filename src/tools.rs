@@ -1,16 +1,22 @@
-//! The tool plane (§4.10): a three-tier resolver — engine plane → sibling
-//! plane → builtin — normalizing every shape to OpenAI function
-//! definitions at the boundary.
+//! The tool plane (§4.10): two actors — the engine's plane, or switchchat.
 //!
-//! Planes probed, in order: a per-engine `tools` override (`{list, execute,
-//! args_key}`), llama.cpp (`GET /tools`, `POST /tools {tool, params}` →
-//! `plain_text_response`), oMLX (`GET /v1/mcp/tools`, `POST /v1/mcp/execute
-//! {tool_name, arguments}` → `{content, is_error}`). First 200 wins.
-//! Tier 3 is the builtin executor (`web_search` via SearXNG, `web_fetch`
-//! length-capped) so tools work on any engine, plane or not.
+//! An engine *may* host tools — a **plane**: a list endpoint and an execute
+//! endpoint (llama.cpp `--mcp-servers-config`, oMLX `--mcp-config` spawn MCP
+//! stdio servers; the shapes are data, config-overridable). Most engines
+//! host none. switchchat supplies its own two: `web_search` (SearXNG HTTP
+//! JSON API) and `web_fetch` (GET → readable text, length-capped), in a
+//! single process behind the [`Executor`] seam — the v2 MCP host slots in
+//! there without moving the resolver.
 //!
-//! HTTP and builtin execution sit behind seams so tests assert sequences
-//! against fakes, like `control.rs`.
+//! Search and fetch are **capabilities**, and each capability has exactly
+//! one source per engine — the user's choice. The drawer's per-engine
+//! decision map (`{search|fetch: "engine"|"switchchat"}`) rides on the
+//! request and wins; with no decision, the engine's tool is what's there
+//! when its plane exposes the capability, switchchat's otherwise. The chat
+//! request carries the winners' definitions — no merge, no dedupe: the
+//! decision happens before the list is built, so the two sources never
+//! meet. Execution follows the name: switchchat's tools run on the
+//! executor, everything else on the engine's plane.
 
 use std::time::Duration;
 
@@ -21,8 +27,13 @@ use crate::config::{Config, Engine, EngineTools};
 /// Where a definition / execution came from.
 pub type Source = &'static str;
 pub const SRC_ENGINE: Source = "engine";
-pub const SRC_SIBLING: Source = "sibling";
 pub const SRC_BUILTIN: Source = "builtin";
+
+/// The two capabilities switchchat supplies (§4.10). A plane tool with a
+/// `query` parameter *is* the search capability; one with a `url`
+/// parameter *is* the fetch capability — schema, not name.
+pub const CAP_SEARCH: &str = "search";
+pub const CAP_FETCH: &str = "fetch";
 
 /// HTTP seam for plane calls.
 pub trait Http {
@@ -30,19 +41,16 @@ pub trait Http {
     fn post(&self, url: &str, key: Option<&str>, body: &Value) -> Option<Value>;
 }
 
-/// Builtin executor seam (tier 3). The v2 MCP host slots in here.
-pub trait Builtin {
-    fn search(&self, query: &str) -> Result<String, String>;
-    fn fetch(&self, url: &str, max_length: usize) -> Result<String, String>;
+/// The executor seam — switchchat's side of the plane. The builtin runs
+/// search/fetch in-process; an MCP host slots in here later.
+pub trait Executor {
+    fn execute(&self, tool: &str, arguments: &Value) -> Result<String, String>;
 }
 
 /// Builtin tool config riding on the request (§4.10) — the browser's
-/// settings: the SearXNG URL, the fetch cap, and the user-authored override
-/// map (tool name → "search"|"fetch"). The request wins over engines.json,
-/// which stays the headless default. The override map is *routing*: the
-/// named plane tool keeps its definition (name, description, parameters)
-/// and its execution moves to the builtin — the plane's schema is richer
-/// than the builtin's, and `url`/`query` are the one argument both speak.
+/// settings: the SearXNG URL, the fetch cap, and the per-engine decision
+/// map (capability → `"engine"` | `"switchchat"`). The request wins over
+/// engines.json, which stays the headless default.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ToolConfig {
     pub search_url: Option<String>,
@@ -51,12 +59,12 @@ pub struct ToolConfig {
 }
 
 impl ToolConfig {
-    /// The builtin kind the user routed this tool to, if any.
-    pub fn override_kind(&self, tool: &str) -> Option<&str> {
+    /// The user's decision for a capability, if any.
+    pub fn decision(&self, cap: &str) -> Option<&str> {
         self.overrides
             .iter()
-            .find(|(name, _)| name == tool)
-            .map(|(_, kind)| kind.as_str())
+            .find(|(c, _)| c == cap)
+            .map(|(_, s)| s.as_str())
     }
 }
 
@@ -141,10 +149,30 @@ fn call_json(
         .and_then(|s| serde_json::from_str(&s).ok())
 }
 
-pub struct RealBuiltin {
+/// switchchat's builtin executor: SearXNG search + length-capped fetch, in
+/// a single process. The seam a future MCP host would widen.
+pub struct BuiltinExecutor {
     pub searxng_url: Option<String>,
+    pub fetch_max: usize,
 }
-impl Builtin for RealBuiltin {
+
+impl Executor for BuiltinExecutor {
+    fn execute(&self, tool: &str, arguments: &Value) -> Result<String, String> {
+        match tool {
+            "web_search" => {
+                let query = arguments.get("query").and_then(Value::as_str).unwrap_or("");
+                self.search(query)
+            }
+            "web_fetch" => {
+                let url = arguments.get("url").and_then(Value::as_str).unwrap_or("");
+                self.fetch(url, self.fetch_max)
+            }
+            other => Err(format!("unknown tool: {other}")),
+        }
+    }
+}
+
+impl BuiltinExecutor {
     fn search(&self, query: &str) -> Result<String, String> {
         let Some(base) = &self.searxng_url else {
             return Err("web_search needs tools.builtin.search.searxng_url".into());
@@ -183,6 +211,7 @@ impl Builtin for RealBuiltin {
             .collect::<Vec<_>>()
             .join("\n"))
     }
+
     fn fetch(&self, url: &str, max_length: usize) -> Result<String, String> {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(3))
@@ -259,30 +288,28 @@ fn custom_plane(engine: &Engine) -> Option<(String, String, String)> {
     }
 }
 
-/// The builtin definitions this config enables (§4.10 tier 3).
-pub fn builtin_definitions(search_url: Option<&str>) -> Vec<Value> {
-    let mut defs = Vec::new();
-    if let Some(url) = search_url {
-        if !url.trim().is_empty() {
-            defs.push(json!({
-                "type": "function",
-                "function": {
-                    "name": "web_search",
-                    "description": "Search the web via SearXNG and return results.",
-                    "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": ["query"] }
-                }
-            }));
+/// switchchat's own definitions. `web_search` exists only when a SearXNG
+/// URL is armed; `web_fetch` always.
+pub fn builtin_search_def() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": "Search the web via SearXNG and return results.",
+            "parameters": { "type": "object", "properties": { "query": { "type": "string" } }, "required": ["query"] }
         }
-    }
-    defs.push(json!({
+    })
+}
+
+pub fn builtin_fetch_def() -> Value {
+    json!({
         "type": "function",
         "function": {
             "name": "web_fetch",
             "description": "Fetch a URL and return its text content (length-capped).",
             "parameters": { "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] }
         }
-    }));
-    defs
+    })
 }
 
 /// Normalize a plane's list body to OpenAI definitions.
@@ -321,83 +348,113 @@ pub fn normalize_definitions(body: &Value) -> Vec<Value> {
     Vec::new()
 }
 
-/// Resolve tool definitions for `engine`: its plane, then siblings', then
-/// the builtin set. `(definitions, source)`.
-pub fn list_tools<H: Http>(
-    cfg: &Config,
-    engine: &Engine,
-    http: &H,
-    tc: &ToolConfig,
-) -> (Vec<Value>, Source, Option<String>) {
-    if engine.tools.as_ref().is_some_and(|t| t.is_off()) {
-        return (Vec::new(), SRC_BUILTIN, None);
-    }
-    let key = cfg.api_key().ok().flatten();
-    // Tier 1: the engine itself.
-    if let Some(defs) = plane_list(cfg, engine, http, &key, SRC_ENGINE) {
-        return (
-            with_builtin_search(defs, cfg, tc),
-            SRC_ENGINE,
-            Some(engine.name.clone()),
-        );
-    }
-    // Tier 2: siblings in config order.
-    for sib in &cfg.engines {
-        if sib.name == engine.name || sib.tools.as_ref().is_some_and(|t| t.is_off()) {
-            continue;
-        }
-        if let Some(defs) = plane_list(cfg, sib, http, &key, SRC_SIBLING) {
-            return (
-                with_builtin_search(defs, cfg, tc),
-                SRC_SIBLING,
-                Some(sib.name.clone()),
-            );
-        }
-    }
-    // Tier 3: builtin. The list is the only place `tc` touches here — the
-    // override map routes *execution*; definitions are untouched. One
-    // exception: "engine" on a builtin name means "the engine does it" —
-    // and tier 3 has no engine tools, so the name leaves the list.
-    let mut defs = builtin_definitions(effective_search_url(cfg, tc).as_deref());
-    defs.retain(|d| {
-        let n = d["function"]["name"].as_str().unwrap_or("");
-        tc.override_kind(n) != Some("engine")
-    });
-    (defs, SRC_BUILTIN, None)
+/// A plane tool's parameters, per the schema the model actually sends: a
+/// `query` parameter *is* the search capability, a `url` parameter *is*
+/// the fetch capability. The name heuristic — "which plane tool *is* the
+/// search one?" — would be the name game the design killed; the parameters
+/// are what the model calls the tool with.
+fn has_param(def: &Value, param: &str) -> bool {
+    def["function"]["parameters"]["properties"][param].is_object()
 }
 
-/// The floor (§4.10): a plane's list gains the builtin's `web_search`
-/// when search is armed (a SearXNG url is configured). The override map
-/// routes tools the engine *exposes* — but an engine that exposes no
-/// search at all would otherwise never offer one, armed or not. Deduped
-/// by name: a plane that exposes `web_search` introduces itself, and the
-/// builtin's is redundant. `web_fetch` is NOT merged — it stays the
-/// dark-plane floor, because merging it would put two fetches on every
-/// plane'd machine; the one who wants builtin fetch routes an existing
-/// tool instead.
+fn is_search(def: &Value) -> bool {
+    has_param(def, "query")
+}
+
+fn is_fetch(def: &Value) -> bool {
+    has_param(def, "url")
+}
+
+/// The resolved picture for one engine: what the chat sees (`tools`), the
+/// engine's own plane definitions as they are (`plane` — the drawer's
+/// candidates), whether switchchat's search is armed, and where the list
+/// came from.
+pub struct ToolList {
+    pub tools: Vec<Value>,
+    pub plane: Vec<Value>,
+    pub search_armed: bool,
+    pub source: Source,
+}
+
+/// Resolve the tool list for `engine`: the engine's plane, switchchat's
+/// own definitions, and the per-capability decision that picks the winner
+/// of each. `(definitions, plane, armed, source)`.
 ///
-/// "engine" on `web_search` suppresses the merge: the user said *the
-/// engine does web_search here* — and where the engine has no search,
-/// that means the tool leaves the list. Per-engine control of the armed
-/// search, through the same map as everything else.
-fn with_builtin_search(defs: Vec<Value>, cfg: &Config, tc: &ToolConfig) -> Vec<Value> {
-    let Some(url) = effective_search_url(cfg, tc) else {
-        return defs;
+/// Each capability is decided independently: the user's choice wins; with
+/// none, the engine's tool is what's there when its plane exposes the
+/// capability, switchchat's otherwise (search only when armed — fetch is
+/// always supplied). The engine's remaining tools ride as they are. No
+/// merge, no dedupe: the decision happens before the list is built, so
+/// the two sources never meet in one list.
+pub fn list_tools<H: Http>(cfg: &Config, engine: &Engine, http: &H, tc: &ToolConfig) -> ToolList {
+    let key = cfg.api_key().ok().flatten();
+    let plane = if engine.tools.as_ref().is_some_and(|t| t.is_off()) {
+        Vec::new()
+    } else {
+        plane_list(cfg, engine, http, &key).unwrap_or_default()
     };
-    if tc.override_kind("web_search") == Some("engine") {
-        return defs;
+    let armed = effective_search_url(cfg, tc);
+    let search_armed = armed.is_some();
+
+    let plane_search = plane.iter().find(|d| is_search(d));
+    let plane_fetch = plane.iter().find(|d| is_fetch(d));
+
+    let mut defs = Vec::new();
+    match tc.decision(CAP_SEARCH).unwrap_or("") {
+        "switchchat" => {
+            if search_armed {
+                defs.push(builtin_search_def());
+            }
+        }
+        "engine" => {
+            if let Some(d) = plane_search {
+                defs.push(d.clone());
+            }
+        }
+        // No decision (or an unrecognized one): the engine's if it exposes
+        // search, switchchat's when armed.
+        _ => {
+            if let Some(d) = plane_search {
+                defs.push(d.clone());
+            } else if search_armed {
+                defs.push(builtin_search_def());
+            }
+        }
     }
-    let has_search = defs.iter().any(|d| d["function"]["name"] == "web_search");
-    if has_search {
-        return defs;
+    match tc.decision(CAP_FETCH).unwrap_or("") {
+        "switchchat" => defs.push(builtin_fetch_def()),
+        "engine" => {
+            if let Some(d) = plane_fetch {
+                defs.push(d.clone());
+            }
+        }
+        _ => {
+            if let Some(d) = plane_fetch {
+                defs.push(d.clone());
+            } else {
+                defs.push(builtin_fetch_def());
+            }
+        }
     }
-    let mut defs = defs;
-    defs.extend(
-        builtin_definitions(Some(&url))
-            .into_iter()
-            .filter(|d| d["function"]["name"] == "web_search"),
-    );
-    defs
+    // The engine's remaining tools ride as they are — nothing to decide.
+    for d in &plane {
+        if is_search(d) || is_fetch(d) {
+            continue;
+        }
+        defs.push(d.clone());
+    }
+
+    let source = if plane.is_empty() {
+        SRC_BUILTIN
+    } else {
+        SRC_ENGINE
+    };
+    ToolList {
+        tools: defs,
+        plane,
+        search_armed,
+        source,
+    }
 }
 
 fn plane_list<H: Http>(
@@ -405,7 +462,6 @@ fn plane_list<H: Http>(
     engine: &Engine,
     http: &H,
     key: &Option<String>,
-    _src: Source,
 ) -> Option<Vec<Value>> {
     let _ = cfg;
     let mut candidates: Vec<(String, String)> = Vec::new();
@@ -427,69 +483,63 @@ fn plane_list<H: Http>(
 }
 
 /// Execute one tool call. `(content, is_error, source)`.
-pub fn execute_tool<H: Http, B: Builtin>(
+///
+/// Name-based: switchchat's own tools (`web_search`, `web_fetch`) run on
+/// the executor — unless the decision says the engine's does, or, undecided,
+/// the engine's plane answers the name first (a 404 *is* the check).
+/// Everything else runs on the engine's plane. An unknown tool is the last
+/// resort's honest answer — no sibling to blame, no fall-through lie.
+pub fn execute_tool<H: Http, E: Executor>(
     cfg: &Config,
     engine: &Engine,
     tool: &str,
     arguments: &Value,
     http: &H,
-    builtin: &B,
+    executor: &E,
     tc: &ToolConfig,
 ) -> (String, bool, Source) {
-    // User-authored routing (§4.10): the name is in the override map → it
-    // runs on switchchat, planes skipped. The builtin ignores arguments it
-    // doesn't know; `url`/`query` are the one argument both speak. The map
-    // is keyed on the exact name the model calls, so no definition swap is
-    // needed — and no plane can win the name by accident.
-    if let Some(kind) = tc.override_kind(tool) {
-        let result = match kind {
-            "search" => {
-                let query = arguments.get("query").and_then(Value::as_str).unwrap_or("");
-                builtin.search(query)
-            }
-            _ => {
-                let url = arguments.get("url").and_then(Value::as_str).unwrap_or("");
-                builtin.fetch(url, effective_fetch_max(cfg, tc))
-            }
-        };
-        return match result {
-            Ok(c) => (c, false, SRC_BUILTIN),
-            Err(e) => (e, true, SRC_BUILTIN),
-        };
-    }
     let key = cfg.api_key().ok().flatten();
-    let mut owners: Vec<(&Engine, Source)> = vec![(engine, SRC_ENGINE)];
-    owners.extend(
-        cfg.engines
-            .iter()
-            .filter(|e| e.name != engine.name)
-            .map(|e| (e, SRC_SIBLING)),
-    );
-    for (owner, src) in owners {
-        if owner.tools.as_ref().is_some_and(|t| t.is_off()) {
-            continue;
-        }
-        if let Some((content, is_error)) = plane_execute(owner, tool, arguments, http, &key) {
-            return (content, is_error, src);
+    let off = engine.tools.as_ref().is_some_and(|t| t.is_off());
+
+    if matches!(tool, "web_search" | "web_fetch") {
+        let cap = if tool == "web_search" {
+            CAP_SEARCH
+        } else {
+            CAP_FETCH
+        };
+        match tc.decision(cap).unwrap_or("") {
+            "switchchat" => return builtin_result(executor, tool, arguments),
+            // "engine" or undecided: the engine's plane first when it can
+            // answer the name, switchchat's otherwise.
+            _ => {
+                if !off {
+                    if let Some((content, is_error)) =
+                        plane_execute(engine, tool, arguments, http, &key)
+                    {
+                        return (content, is_error, SRC_ENGINE);
+                    }
+                }
+                return builtin_result(executor, tool, arguments);
+            }
         }
     }
-    // Tier 3: builtin.
-    match tool {
-        "web_search" => {
-            let query = arguments.get("query").and_then(Value::as_str).unwrap_or("");
-            match builtin.search(query) {
-                Ok(c) => (c, false, SRC_BUILTIN),
-                Err(e) => (e, true, SRC_BUILTIN),
-            }
+    // The engine's plane for everything else.
+    if !off {
+        if let Some((content, is_error)) = plane_execute(engine, tool, arguments, http, &key) {
+            return (content, is_error, SRC_ENGINE);
         }
-        "web_fetch" => {
-            let url = arguments.get("url").and_then(Value::as_str).unwrap_or("");
-            match builtin.fetch(url, effective_fetch_max(cfg, tc)) {
-                Ok(c) => (c, false, SRC_BUILTIN),
-                Err(e) => (e, true, SRC_BUILTIN),
-            }
-        }
-        _ => (format!("unknown tool: {tool}"), true, SRC_BUILTIN),
+    }
+    (format!("unknown tool: {tool}"), true, SRC_BUILTIN)
+}
+
+fn builtin_result<E: Executor>(
+    executor: &E,
+    tool: &str,
+    arguments: &Value,
+) -> (String, bool, Source) {
+    match executor.execute(tool, arguments) {
+        Ok(c) => (c, false, SRC_BUILTIN),
+        Err(e) => (e, true, SRC_BUILTIN),
     }
 }
 
@@ -547,7 +597,6 @@ fn plane_execute<H: Http>(
     }
     None
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,13 +628,20 @@ mod tests {
         }
     }
 
-    struct FakeBuiltin;
-    impl Builtin for FakeBuiltin {
-        fn search(&self, q: &str) -> Result<String, String> {
-            Ok(format!("results for {q}"))
-        }
-        fn fetch(&self, url: &str, _max: usize) -> Result<String, String> {
-            Ok(format!("fetched {url}"))
+    struct FakeExecutor;
+    impl Executor for FakeExecutor {
+        fn execute(&self, tool: &str, arguments: &Value) -> Result<String, String> {
+            match tool {
+                "web_search" => Ok(format!(
+                    "results for {}",
+                    arguments.get("query").and_then(Value::as_str).unwrap_or("")
+                )),
+                "web_fetch" => Ok(format!(
+                    "fetched {}",
+                    arguments.get("url").and_then(Value::as_str).unwrap_or("")
+                )),
+                other => Err(format!("unknown tool: {other}")),
+            }
         }
     }
 
@@ -615,6 +671,23 @@ mod tests {
         }
     }
 
+    /// A llama-shaped plane list with the two capability tools: a
+    /// `query`-parameter search and a `url`-parameter fetch, plus a plain
+    /// tool with neither.
+    fn full_plane(search: &str, fetch: &str) -> Value {
+        json!([
+            { "tool": search, "definition": { "type": "function", "function": { "name": search, "parameters": { "type": "object", "properties": { "query": { "type": "string" } } } } } },
+            { "tool": fetch, "definition": { "type": "function", "function": { "name": fetch, "parameters": { "type": "object", "properties": { "url": { "type": "string" } } } } } },
+            { "tool": "notes", "definition": { "type": "function", "function": { "name": "notes" } } }
+        ])
+    }
+
+    fn names(defs: &[Value]) -> Vec<String> {
+        defs.iter()
+            .map(|d| d["function"]["name"].as_str().unwrap_or("?").to_string())
+            .collect()
+    }
+
     #[test]
     fn normalizes_llama_and_omlx_shapes() {
         let llama = json!([{ "tool": "search", "definition": { "type": "function", "function": { "name": "search" } } }]);
@@ -625,233 +698,164 @@ mod tests {
     }
 
     #[test]
-    fn list_prefers_engine_plane_then_sibling_then_builtin() {
+    fn the_engine_plane_wins_and_no_sibling_leaks_in() {
         let llama = engine("LLAMA", 8080);
         let splash = engine("SPLASH", 8082);
         let c = cfg(vec![llama.clone(), splash.clone()]);
+        // SPLASH's own plane answers.
         let mut http = FakeHttp::new();
         http.gets.insert(
             "http://127.0.0.1:8082/tools".into(),
             json!([{ "tool": "t", "definition": { "type": "function" } }]),
         );
-        let (defs, src, _) = list_tools(&c, &splash, &http, &ToolConfig::default());
-        assert_eq!(src, SRC_ENGINE);
-        assert_eq!(defs.len(), 1);
-        // SPLASH down (no /tools), LLAMA sibling answers via oMLX shape.
+        let list = list_tools(&c, &splash, &http, &ToolConfig::default());
+        assert_eq!(list.source, SRC_ENGINE);
+        assert_eq!(list.plane.len(), 1);
+        // A sibling answers — SPLASH's list is its own (the builtin) alone.
         let mut http2 = FakeHttp::new();
         http2.gets.insert(
             "http://127.0.0.1:8080/v1/mcp/tools".into(),
             json!({ "tools": [{ "name": "mcp_search", "parameters": {} }] }),
         );
-        let (defs, src, _) = list_tools(&c, &splash, &http2, &ToolConfig::default());
-        assert_eq!(src, SRC_SIBLING);
-        assert_eq!(defs[0]["function"]["name"], "mcp_search");
-        // Nobody answers → builtin.
-        let (defs, src, _) = list_tools(&c, &splash, &FakeHttp::new(), &ToolConfig::default());
-        assert_eq!(src, SRC_BUILTIN);
-        assert!(defs.iter().any(|d| d["function"]["name"] == "web_fetch"));
-    }
-
-    #[test]
-    fn execute_uses_llama_params_key_and_omlx_arguments() {
-        let llama = engine("LLAMA", 8080);
-        let c = cfg(vec![llama.clone()]);
-        let mut http = FakeHttp::new();
-        http.posts.insert(
-            "http://127.0.0.1:8080/tools".into(),
-            json!({ "plain_text_response": "ok" }),
-        );
-        let (content, is_error, src) = execute_tool(
-            &c,
-            &llama,
-            "search",
-            &json!({"query": "x"}),
-            &http,
-            &FakeBuiltin,
-            &ToolConfig::default(),
-        );
-        assert_eq!((content.as_str(), is_error, src), ("ok", false, SRC_ENGINE));
-        assert!(http.post_log.lock().unwrap()[0].contains("\"params\""));
-    }
-
-    #[test]
-    fn a_plane_error_envelope_surfaces_instead_of_falling_through() {
-        // llama.cpp answers 200 + {"error": …} when the tool ran and the
-        // fetch failed. The envelope must become the tool's error result —
-        // not fall through to the builtin, which would answer "unknown tool:
-        // fetch_fetch" and swallow the real reason (the model saw exactly
-        // that lie and reported the harness as broken).
-        let llama = engine("LLAMA", 8080);
-        let c = cfg(vec![llama.clone()]);
-        let mut http = FakeHttp::new();
-        http.posts.insert(
-            "http://127.0.0.1:8080/tools".into(),
-            json!({ "error": "Error executing tool fetch: Failed to fetch robots.txt" }),
-        );
-        let (content, is_error, src) = execute_tool(
-            &c,
-            &llama,
-            "fetch_fetch",
-            &json!({"url": "https://x"}),
-            &http,
-            &FakeBuiltin,
-            &ToolConfig::default(),
-        );
-        assert_eq!(
-            content,
-            "Error executing tool fetch: Failed to fetch robots.txt"
-        );
-        assert!(is_error);
-        assert_eq!(src, SRC_ENGINE);
-        // The builtin never got a chance to say "unknown tool".
-        assert!(!content.contains("unknown tool"));
-    }
-
-    #[test]
-    fn engine_option_suppresses_the_armed_search() {
-        // "engine" on web_search = the engine does it. Merged path: the
-        // builtin's doesn't join. Tier-3 path: with no engine tools behind
-        // the word, the name leaves the list entirely — fetch stays.
-        let llama = engine("LLAMA", 8080);
-        let c = cfg(vec![llama.clone()]);
-        let mut http = FakeHttp::new();
-        http.gets.insert(
-            "http://127.0.0.1:8080/tools".into(),
-            json!([{ "tool": "fetch_fetch", "definition": { "type": "function", "function": { "name": "fetch_fetch" } } }]),
-        );
-        let tc = ToolConfig {
-            search_url: Some("http://sxg:8080".into()),
-            overrides: vec![("web_search".into(), "engine".into())],
-            ..Default::default()
-        };
-        let (defs, _, _) = list_tools(&c, &llama, &http, &tc);
-        let names: Vec<&str> = defs
-            .iter()
-            .map(|d| d["function"]["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, ["fetch_fetch"], "suppressed — the merge skipped");
-        // Tier 3: no plane at all, suppressed → fetch stays, search leaves.
-        let (defs, src, _) = list_tools(&c, &llama, &FakeHttp::new(), &tc);
-        assert_eq!(src, SRC_BUILTIN);
-        let names: Vec<&str> = defs
-            .iter()
-            .map(|d| d["function"]["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, ["web_fetch"], "tier 3 keeps fetch, drops search");
-    }
-
-    #[test]
-    fn armed_search_joins_a_planes_list() {
-        // The floor (§4.10): search armed → web_search joins the plane's
-        // list, so an engine that exposes no search still offers one.
-        let llama = engine("LLAMA", 8080);
-        let c = cfg(vec![llama.clone()]);
-        let mut http = FakeHttp::new();
-        http.gets.insert(
-            "http://127.0.0.1:8080/tools".into(),
-            json!([{ "tool": "fetch_fetch", "definition": { "type": "function", "function": { "name": "fetch_fetch" } } }]),
-        );
-        let tc = ToolConfig {
-            search_url: Some("http://sxg:8080".into()),
-            ..Default::default()
-        };
-        let (defs, src, _) = list_tools(&c, &llama, &http, &tc);
-        assert_eq!(src, SRC_ENGINE);
-        let names: Vec<&str> = defs
-            .iter()
-            .map(|d| d["function"]["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(names, ["fetch_fetch", "web_search"]);
-        // Not armed → the plane's list alone.
-        let (defs, _, _) = list_tools(&c, &llama, &http, &ToolConfig::default());
-        assert_eq!(defs.len(), 1);
-        // The plane already exposes web_search → it introduces itself, no
-        // duplicate appended.
-        let mut http2 = FakeHttp::new();
-        http2.gets.insert(
-            "http://127.0.0.1:8080/tools".into(),
-            json!([
-                { "tool": "fetch_fetch", "definition": { "type": "function", "function": { "name": "fetch_fetch" } } },
-                { "tool": "web_search", "definition": { "type": "function", "function": { "name": "web_search" } } }
-            ]),
-        );
-        let (defs, _, _) = list_tools(&c, &llama, &http2, &tc);
-        assert_eq!(
-            defs.iter()
-                .filter(|d| d["function"]["name"] == "web_search")
-                .count(),
-            1
-        );
-    }
-
-    #[test]
-    fn a_user_override_routes_the_tool_to_the_builtin() {
-        // The plane answers fetch_fetch with "ok" — and the user's override
-        // map says fetch. The builtin wins: planes are skipped for the
-        // named tool, and the plane's definition never changes (the map
-        // routes execution; the model keeps the richer plane schema).
-        let llama = engine("LLAMA", 8080);
-        let c = cfg(vec![llama.clone()]);
-        let mut http = FakeHttp::new();
-        http.posts.insert(
-            "http://127.0.0.1:8080/tools".into(),
-            json!({ "plain_text_response": "plane did it" }),
-        );
-        let tc = ToolConfig {
-            overrides: vec![("fetch_fetch".into(), "fetch".into())],
-            ..Default::default()
-        };
-        let (content, is_error, src) = execute_tool(
-            &c,
-            &llama,
-            "fetch_fetch",
-            &json!({"url": "https://x"}),
-            &http,
-            &FakeBuiltin,
-            &tc,
-        );
-        assert_eq!(content, "fetched https://x"); // FakeBuiltin's fetch, not the plane's
-        assert!(!is_error);
-        assert_eq!(src, SRC_BUILTIN);
-    }
-
-    #[test]
-    fn an_override_search_uses_the_builtin_search() {
-        let llama = engine("LLAMA", 8080);
-        let c = cfg(vec![llama.clone()]);
-        let tc = ToolConfig {
-            overrides: vec![("searxng_web_search".into(), "search".into())],
-            ..Default::default()
-        };
-        let (content, is_error, src) = execute_tool(
-            &c,
-            &llama,
-            "searxng_web_search",
-            &json!({"query": "q"}),
-            &FakeHttp::new(),
-            &FakeBuiltin,
-            &tc,
-        );
-        assert_eq!(content, "results for q");
-        assert!(!is_error);
-        assert_eq!(src, SRC_BUILTIN);
-    }
-
-    #[test]
-    fn tier3_search_is_gated_on_the_request_url() {
-        let llama = engine("LLAMA", 8080);
-        let c = cfg(vec![llama.clone()]);
-        let (defs, _, _) = list_tools(&c, &llama, &FakeHttp::new(), &ToolConfig::default());
+        let list = list_tools(&c, &splash, &http2, &ToolConfig::default());
+        assert_eq!(list.source, SRC_BUILTIN);
+        assert!(list.plane.is_empty());
         assert!(
-            !defs.iter().any(|d| d["function"]["name"] == "web_search"),
+            list.tools
+                .iter()
+                .any(|d| d["function"]["name"] == "web_fetch")
+        );
+        // Nobody answers → builtin.
+        let list = list_tools(&c, &splash, &FakeHttp::new(), &ToolConfig::default());
+        assert_eq!(list.source, SRC_BUILTIN);
+        assert!(
+            list.tools
+                .iter()
+                .any(|d| d["function"]["name"] == "web_fetch")
+        );
+    }
+
+    #[test]
+    fn the_decision_picks_each_capabilities_source() {
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let mut http = FakeHttp::new();
+        http.gets.insert(
+            "http://127.0.0.1:8080/tools".into(),
+            full_plane("searxng_web_search", "fetch_fetch"),
+        );
+        let armed = ToolConfig {
+            search_url: Some("http://sxg:8080".into()),
+            ..Default::default()
+        };
+        // No decision: the engine's tools are what's there — both
+        // capabilities, plus the plain tool riding along.
+        let list = list_tools(&c, &llama, &http, &armed);
+        assert_eq!(
+            names(&list.tools),
+            ["searxng_web_search", "fetch_fetch", "notes"]
+        );
+        assert_eq!(list.source, SRC_ENGINE);
+        // fetch → switchchat: the engine's fetch leaves, web_fetch joins.
+        let mut tc = armed.clone();
+        tc.overrides = vec![("fetch".into(), "switchchat".into())];
+        let list = list_tools(&c, &llama, &http, &tc);
+        assert_eq!(
+            names(&list.tools),
+            ["searxng_web_search", "web_fetch", "notes"]
+        );
+        // search → switchchat: the engine's search leaves, web_search joins.
+        tc.overrides = vec![("search".into(), "switchchat".into())];
+        let list = list_tools(&c, &llama, &http, &tc);
+        assert_eq!(names(&list.tools), ["web_search", "fetch_fetch", "notes"]);
+        // Both → switchchat: the engine contributes nothing but `notes`.
+        tc.overrides = vec![
+            ("search".into(), "switchchat".into()),
+            ("fetch".into(), "switchchat".into()),
+        ];
+        let list = list_tools(&c, &llama, &http, &tc);
+        assert_eq!(names(&list.tools), ["web_search", "web_fetch", "notes"]);
+    }
+
+    #[test]
+    fn an_engine_decision_with_no_engine_tool_leaves_the_capability_out() {
+        // The decision is the resolver's only pruning rule: search →
+        // engine, the plane exposes no search → search leaves. Fetch is
+        // undecided and the plane's fetch_fetch (a url-param tool) is
+        // what's there → it stays.
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let mut http = FakeHttp::new();
+        http.gets.insert(
+            "http://127.0.0.1:8080/tools".into(),
+            json!([{ "tool": "fetch_fetch", "definition": { "type": "function", "function": { "name": "fetch_fetch", "parameters": { "type": "object", "properties": { "url": { "type": "string" } } } } } }]),
+        );
+        let tc = ToolConfig {
+            search_url: Some("http://sxg:8080".into()),
+            overrides: vec![("search".into(), "engine".into())],
+            ..Default::default()
+        };
+        let list = list_tools(&c, &llama, &http, &tc);
+        assert_eq!(names(&list.tools), ["fetch_fetch"]);
+        // Tier 3 — no plane at all: the word "engine" on a capability the
+        // engine can't do empties it. The drawer's row never disappears
+        // (it renders capabilities, not the resolved list), so the flip is
+        // reversible — the old one-way door.
+        let list = list_tools(&c, &llama, &FakeHttp::new(), &tc);
+        assert_eq!(list.source, SRC_BUILTIN);
+        assert_eq!(names(&list.tools), ["web_fetch"]);
+    }
+
+    #[test]
+    fn switchchat_fills_the_gaps_a_plane_leaves() {
+        // The plane exposes one plain tool (no params — neither capability)
+        // and search is armed: web_search joins (the engine exposes no
+        // search), web_fetch joins (no url-param tool). Not armed → no
+        // web_search; the plane's list alone plus fetch.
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let mut http = FakeHttp::new();
+        http.gets.insert(
+            "http://127.0.0.1:8080/tools".into(),
+            json!([{ "tool": "fetch_fetch", "definition": { "type": "function", "function": { "name": "fetch_fetch" } } }]),
+        );
+        let armed = ToolConfig {
+            search_url: Some("http://sxg:8080".into()),
+            ..Default::default()
+        };
+        let list = list_tools(&c, &llama, &http, &armed);
+        assert_eq!(list.source, SRC_ENGINE);
+        assert_eq!(
+            names(&list.tools),
+            ["web_search", "web_fetch", "fetch_fetch"]
+        );
+        let list = list_tools(&c, &llama, &http, &ToolConfig::default());
+        assert_eq!(names(&list.tools), ["web_fetch", "fetch_fetch"]);
+    }
+
+    #[test]
+    fn tier3_search_is_gated_on_the_url() {
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let list = list_tools(&c, &llama, &FakeHttp::new(), &ToolConfig::default());
+        assert!(
+            !list
+                .tools
+                .iter()
+                .any(|d| d["function"]["name"] == "web_search"),
             "no url anywhere — search stays off"
         );
         let tc = ToolConfig {
             search_url: Some("http://sxg:8080".into()),
             ..Default::default()
         };
-        let (defs, _, _) = list_tools(&c, &llama, &FakeHttp::new(), &tc);
-        assert!(defs.iter().any(|d| d["function"]["name"] == "web_search"));
+        let list = list_tools(&c, &llama, &FakeHttp::new(), &tc);
+        assert!(
+            list.tools
+                .iter()
+                .any(|d| d["function"]["name"] == "web_search")
+        );
+        assert!(list.search_armed);
     }
 
     #[test]
@@ -893,9 +897,154 @@ mod tests {
     }
 
     #[test]
+    fn execute_uses_llama_params_key_and_omlx_arguments() {
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let mut http = FakeHttp::new();
+        http.posts.insert(
+            "http://127.0.0.1:8080/tools".into(),
+            json!({ "plain_text_response": "ok" }),
+        );
+        let (content, is_error, src) = execute_tool(
+            &c,
+            &llama,
+            "notes",
+            &json!({"query": "x"}),
+            &http,
+            &FakeExecutor,
+            &ToolConfig::default(),
+        );
+        assert_eq!((content.as_str(), is_error, src), ("ok", false, SRC_ENGINE));
+        assert!(http.post_log.lock().unwrap()[0].contains("\"params\""));
+    }
+
+    #[test]
+    fn builtin_names_run_on_switchchat_unless_the_engine_answers() {
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        // No plane: web_search → the executor.
+        let (content, is_error, src) = execute_tool(
+            &c,
+            &llama,
+            "web_search",
+            &json!({"query": "q"}),
+            &FakeHttp::new(),
+            &FakeExecutor,
+            &ToolConfig::default(),
+        );
+        assert_eq!(
+            (content.as_str(), is_error, src),
+            ("results for q", false, SRC_BUILTIN)
+        );
+        // The plane exposes the name, undecided → the plane's answers first.
+        let mut http = FakeHttp::new();
+        http.posts.insert(
+            "http://127.0.0.1:8080/tools".into(),
+            json!({ "plain_text_response": "plane did it" }),
+        );
+        let (content, _, src) = execute_tool(
+            &c,
+            &llama,
+            "web_search",
+            &json!({"query": "q"}),
+            &http,
+            &FakeExecutor,
+            &ToolConfig::default(),
+        );
+        assert_eq!((content.as_str(), src), ("plane did it", SRC_ENGINE));
+        // The decision switchchat → the executor's, the plane skipped.
+        let tc = ToolConfig {
+            overrides: vec![("search".into(), "switchchat".into())],
+            ..Default::default()
+        };
+        let (content, _, src) = execute_tool(
+            &c,
+            &llama,
+            "web_search",
+            &json!({"query": "q"}),
+            &http,
+            &FakeExecutor,
+            &tc,
+        );
+        assert_eq!((content.as_str(), src), ("results for q", SRC_BUILTIN));
+        // The decision engine → the plane's.
+        let tc = ToolConfig {
+            overrides: vec![("search".into(), "engine".into())],
+            ..Default::default()
+        };
+        let (content, _, src) = execute_tool(
+            &c,
+            &llama,
+            "web_search",
+            &json!({"query": "q"}),
+            &http,
+            &FakeExecutor,
+            &tc,
+        );
+        assert_eq!((content.as_str(), src), ("plane did it", SRC_ENGINE));
+    }
+
+    #[test]
+    fn a_non_builtin_name_runs_on_the_plane() {
+        // The engine's own search tool — the name isn't switchchat's, so no
+        // decision is consulted: the plane runs it.
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let mut http = FakeHttp::new();
+        http.posts.insert(
+            "http://127.0.0.1:8080/tools".into(),
+            json!({ "plain_text_response": "plane did it" }),
+        );
+        let (content, _, src) = execute_tool(
+            &c,
+            &llama,
+            "searxng_web_search",
+            &json!({"query": "q"}),
+            &http,
+            &FakeExecutor,
+            &ToolConfig::default(),
+        );
+        assert_eq!((content.as_str(), src), ("plane did it", SRC_ENGINE));
+    }
+
+    #[test]
+    fn a_plane_error_envelope_surfaces_instead_of_falling_through() {
+        // llama.cpp answers 200 + {"error": …} when the tool ran and the
+        // fetch failed. The envelope must become the tool's error result —
+        // not fall through to the builtin, which would answer "unknown tool:
+        // fetch_fetch" and swallow the real reason (the model saw exactly
+        // that lie and reported the harness as broken).
+        let llama = engine("LLAMA", 8080);
+        let c = cfg(vec![llama.clone()]);
+        let mut http = FakeHttp::new();
+        http.posts.insert(
+            "http://127.0.0.1:8080/tools".into(),
+            json!({ "error": "Error executing tool fetch: Failed to fetch robots.txt" }),
+        );
+        let (content, is_error, src) = execute_tool(
+            &c,
+            &llama,
+            "fetch_fetch",
+            &json!({"url": "https://x"}),
+            &http,
+            &FakeExecutor,
+            &ToolConfig::default(),
+        );
+        assert_eq!(
+            content,
+            "Error executing tool fetch: Failed to fetch robots.txt"
+        );
+        assert!(is_error);
+        assert_eq!(src, SRC_ENGINE);
+        // The builtin never got a chance to say "unknown tool".
+        assert!(!content.contains("unknown tool"));
+    }
+
+    #[test]
     fn a_silent_plane_still_falls_through_to_the_builtin() {
         // The other half of the contract: no plane answer at all (404s,
-        // transport failure) is still "no plane here" — the builtin answers.
+        // transport failure) is still "no plane here" — the executor's
+        // honest "unknown tool" answers.
         let llama = engine("LLAMA", 8080);
         let c = cfg(vec![llama.clone()]);
         let (content, is_error, src) = execute_tool(
@@ -904,7 +1053,7 @@ mod tests {
             "nope",
             &json!({}),
             &FakeHttp::new(), // no rules — every plane silent
-            &FakeBuiltin,
+            &FakeExecutor,
             &ToolConfig::default(),
         );
         assert_eq!(
@@ -923,7 +1072,7 @@ mod tests {
             "web_search",
             &json!({"query": "weather"}),
             &FakeHttp::new(),
-            &FakeBuiltin,
+            &FakeExecutor,
             &ToolConfig::default(),
         );
         assert_eq!(
@@ -936,7 +1085,7 @@ mod tests {
             "web_fetch",
             &json!({"url": "http://x"}),
             &FakeHttp::new(),
-            &FakeBuiltin,
+            &FakeExecutor,
             &ToolConfig::default(),
         );
         assert_eq!(content, "fetched http://x");

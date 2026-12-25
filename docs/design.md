@@ -163,7 +163,7 @@ the paths tried and the one-line recipe instead of a bare IO error.
 
   // ── tools (global; §4.10) ───────────────────────────────────────────
   "tools": {
-    "builtin": {                            // the tier-3 executor — works with any engine
+    "builtin": {                            // switchchat's executor — works with any engine
       "search": { "searxng_url": "http://192.0.2.10:8080" }, // enables web_search; absent ⇒ disabled
       "fetch":  { "max_length": 20000 }      // web_fetch; enabled by default, length-capped
     }
@@ -227,7 +227,7 @@ the paths tried and the one-line recipe instead of a bare IO error.
 | `service` | Controller seam labels — `launchd` and/or `systemd`; absent ⇒ no controls |
 | `post_swap` | commands run after a successful model swap (pi-sync) |
 | `log` | engine log path (shown in errors / `status`) |
-| `tools` *(global)* | the builtin executor's config — `search.searxng_url` enables `web_search`, `fetch.max_length` caps `web_fetch` (§4.10 tier 3) |
+| `tools` *(global)* | switchchat's executor config — `search.searxng_url` enables `web_search`, `fetch.max_length` caps `web_fetch` (§4.10) |
 | `tools` *(per engine)* | `false` = no tools for this engine; or `{list, execute}` path overrides for a non-default plane shape (§4.10 — shapes are data) |
 
 ### Relationship to existing config
@@ -496,112 +496,101 @@ Known shapes — the built-in defaults, config-overridable:
 | execute | `POST /tools {tool, params}` → `{plain_text_response}` — the key is **`params`**, not `arguments` (with `arguments` the tool resolves but args arrive empty; found in the webui bundle: `JSON.stringify({params:t,tool:e})`) | `POST /v1/mcp/execute {tool_name, arguments}` → `{content, is_error, error_message}` | **none** |
 | loop | append assistant(tool_calls) + `{role:"tool", tool_call_id, content}`, re-send | same | same |
 
-**Resolution — three tiers, in order.** Definitions and execution resolve
-identically; the first tier that answers wins:
+**Two actors.** "Where do my tools come from?" has exactly two answers,
+always:
 
-1. **The engine's own plane** — list + execute on the engine itself.
-2. **A sibling's plane** — any other configured engine that is up and has a
-   plane (config order — the control.rs fallback pattern). Engines sharing
-   MCP configs return identical results regardless of which runs them.
-3. **switchchat builtin** — `web_search` (SearXNG HTTP JSON API, URL from
-   config) and `web_fetch` (GET → readable text, length-capped). Synthesized
-   definitions, zero extra infrastructure. **This tier is what makes tools
-   work on any engine** — including plane-less ones and installs with no
-   sibling to borrow from. An engine whose template can't render tools
-   simply never emits `tool_calls`, and the loop ends on the first normal
-   finish; a per-engine `tools: false` covers engines that reject the field.
+1. **The engine's own plane** — list + execute on the engine itself (the
+   known shapes above; config-overridable, shapes are data).
+2. **switchchat** — `web_search` (SearXNG HTTP JSON API) and `web_fetch`
+   (GET → readable text, length-capped), in a single process behind the
+   `Executor` seam. The v2 MCP host slots in here.
+
+There is no third actor. (An earlier revision borrowed a *sibling* engine's
+plane when the engine itself had none — a stopgap for switchchat's missing
+executor: discovered by probing rather than declared, coupled to the
+neighbor's uptime, and the source of a dead-sibling lie — the builtin
+answering "unknown tool" for a tool whose owner was simply offline. The
+builtin tier is what that borrowing was standing in for; switchchat now
+supplies its own tools, and the borrowing is gone.)
+
+**Search and fetch are capabilities — and each capability has exactly one
+source per engine: the user's choice.** A plane tool with a `query`
+parameter *is* the search capability; one with a `url` parameter *is* the
+fetch capability — schema, not name. The decision rides on the request as
+the per-engine map `{search|fetch: "engine"|"switchchat"}` and wins over
+engines.json, which stays the headless default. With no decision, the
+engine's tool is what's there when its plane exposes the capability,
+switchchat's otherwise — search only when a SearXNG URL is armed (request
+or engines.json); fetch is always supplied. The engine's remaining tools
+ride as they are.
+
+No merge, no dedupe: the decision happens *before* the list is built, so
+the two sources never meet in one list. The chat request carries the
+winners' definitions — the list is the decision made visible.
+
+**Execution follows the name.** `web_search` / `web_fetch` run on the
+executor — unless the decision says the engine's does, or, undecided, the
+engine's plane answers the name first (a 404 *is* the check; this is the
+collision case — an engine whose plane exposes a tool literally named
+`web_search`). Everything else runs on the engine's plane. An unknown tool
+is the last resort's honest answer — no fall-through lie.
 
 **An error envelope is a result.** A plane that *answers* 200 with no result
 field is reporting a tool failure — llama.cpp returns
 `{"error": "Error executing tool fetch: …"}` when a fetch fails. That
 envelope is surfaced as the tool's error result (`is_error: true`). An
 unknown tool is a **404** on both known shapes, so a fall-through still means
-"no plane here" → the next tier. The two were once conflated: a failed fetch
-envelope was dropped, the builtin answered `unknown tool: fetch_fetch`, and
-the model — three retries, two URL shapes, a control URL — reasonably
-reported the harness as broken. The real reason (the failed fetch) was
-swallowed; the model only ever saw the lie.
+"no plane here" → the executor's honest "unknown tool". The two were once
+conflated: a failed fetch envelope was dropped, the builtin answered
+`unknown tool: fetch_fetch`, and the model — three retries, two URL shapes,
+a control URL — reasonably reported the harness as broken. The real reason
+(the failed fetch) was swallowed; the model only ever saw the lie.
 
 **Normalization at the boundary.** The browser only ever sees OpenAI function
 definitions and one execute envelope (`{tool, arguments}` →
 `{content, is_error}`). Below the resolver the shapes differ — llama's
 `params` key + `plain_text_response`, oMLX's `{name, parameters}` list +
-`{content, is_error}`, builtin's native results — and the resolver
-translates. Responses carry `source: "engine" | "sibling" | "builtin"` so
-the chip (and debugging) can say where a tool ran.
+`{content, is_error}`, the builtin's native results — and the resolver
+translates. Responses carry `source: "engine" | "builtin"` so the
+chip (and debugging) can say where a tool ran.
 
 **Shapes are data, not code.** The table above ships as defaults; a
 per-engine `tools` block (§3) overrides the list/execute paths and argument
 key, or turns tools off. A new engine shape is a config edit, not a release.
 
-**User-authored routing (§4.10, the settings drawer).** The engine
-introduces its tools; the owner decides which of them run on switchchat.
-The drawer's tools section configures the builtin (SearXNG url — which
-enables `web_search` — and the fetch cap; both ride on the tool endpoints
-and win over engines.json, which stays the headless default). Each engine
-card lists what the resolver offers *that engine, right now*; the
-`engine / switchchat search / switchchat fetch` select saves on change —
-the dropdown is the control, like every other field in the drawer.
+**User-authored decisions (§4.10, the settings drawer).** The engine
+introduces its tools; the owner decides who does each capability. The
+drawer's tools section configures the builtin (SearXNG URL — which arms
+`web_search` — and the fetch cap; both ride on the tool endpoints and win
+over engines.json). Each engine card lists the engine's plane candidates and
+switchchat's capabilities: the search and fetch rows carry a select —
+*engine | switchchat* — that saves per engine on change, and the chat sees
+the winner. The engine's remaining tools render as plain rows; nothing to
+decide.
 
-The routing map is **per engine**: `{engine: {tool_name: kind}}`. The
-override is a statement about *this engine's* tool — chats on this engine,
-this tool runs on switchchat — regardless of which plane actually executes
-it. The same tool name reached via a sibling can route differently per
-engine, and that's the point: per-engine A/B on the executor. Scoping is
-free — both tool endpoints already name the engine, so the map arrives
-pre-scoped in the query and the server needs no knowledge of it.
+The rows render from the engine's own plane (`plane` on the response) and
+the *effective* armed state (`search_armed` — request or engines.json, never
+the browser's settings alone), never from the resolved list — so a row never
+disappears when a decision empties the capability. (The old rows rendered
+from the resolver's list, and a decision could prune the tool *and* the row
+carrying the flip back with it — a one-way door. Capabilities are stable;
+lists come and go.) The `switchchat search` option stays disabled until
+search is armed — the dependency is visible where the decision is made.
 
-**"engine" on a builtin name is the off switch.** The dropdown on any row
-answers one question — *who does this tool, on this engine?* — and its
-options come from the **tool's own schema, not its name**: a `url`
-parameter makes builtin fetch a valid destination, a `query` parameter
-makes builtin search one. A tool with neither has nothing to route to and
-gets no dropdown. (The name heuristic — "which plane tool *is* the search
-one?" — would be the heuristic we killed in the design round; the
-parameters are the schema the model actually sends.) Builtin rows
-(switchchat's own names) know their kind and offer `[off | switchchat
-<kind>]` — *off* because the engine's side of the row is empty today;
-where a plane eventually exposes the tool, the row is a plane row and
-*engine* is real again. Select *off* (the map value stays `engine`: *the
-engine's side does it*) and you've said *the engine does web_search here*:
-where the engine has such a tool (a plane's own `web_search`, say), it
-stays and routes there; where it has none, the tool leaves the list.
-Per-engine control of the armed search — suppressed on one engine, armed
-on the rest — through the same map as everything else. The tools list
-cache keys on the whole query, because the list now depends on it.
-
-**The floor: armed search joins every list.** Routing alone leaves a gap —
-the override map routes tools the engine *exposes*, and an engine that
-exposes no search at all would never offer one, armed or not (the builtin
-list that carries `web_search` is tier 3, shadowed by any answering plane).
-So a plane's list gains `web_search` when search is armed, deduped by name:
-a plane that exposes its own introduces itself, and the builtin's is
-redundant. The row renders as builtin's own (a `switchchat` badge, no
-routing controls — it already runs there). `web_fetch` is deliberately
-*not* merged: it stays the dark-plane floor, because merging it would put
-two fetches on every plane'd machine; the one who wants builtin fetch
-routes an existing tool instead.
-
-The override is **routing, not substitution**: the plane's definition keeps
-its name, description, and parameters (richer than the builtin's; `url` /
-`query` are the one argument both speak), and execution of the named tool
-moves to the builtin executor — planes skipped for that name. No definition
-swap, no name collision: the map is keyed on the exact name the model
-calls. A stale entry for a tool the engine stopped exposing is inert; a
-down engine lists nothing to route. The `search` option stays disabled
-until a SearXNG url is set — the dependency is visible where the decision
-is made.
-
-**v2 — the MCP host.** The builtin tier sits behind an executor seam; a
-switchchat-side MCP stdio host (spawning arbitrary servers from config, the
-way llama/oMLX do) slots in as one more executor — then *any* MCP server is
-available to *any* engine, engine-plane or not. Builtin search/fetch is the
-first implementation of that seam, not the ceiling.
+**v2 — the MCP host.** The executor seam is `execute(name, arguments) ->
+(content, is_error)`; a switchchat-side MCP stdio host (spawning servers from
+config, the way llama/oMLX do) slots in as one more executor — then *any*
+MCP server is available to *any* engine, engine-plane or not, declared rather
+than borrowed. Builtin search/fetch is the first implementation of that seam,
+not the ceiling. Stdio is the minimal transport — one pipe pair,
+newline-delimited JSON-RPC (`initialize`, `tools/list`, `tools/call`);
+HTTP/SSE is additive behind the same seam.
 
 - **Two endpoints** (§5.1): the engine key lives server-side, so the browser
   reaches the tool plane through switchchat — same family as the control
-  endpoints. `GET …/tools` returns the resolved definitions + `source`;
-  `POST …/tool-execute` runs one call through the same resolution.
+  endpoints. `GET …/tools` returns the resolved definitions (`tools`), the
+  engine's plane candidates (`plane`), and `search_armed`;
+  `POST …/tool-execute` runs one call.
 - **The browser loop** in `dispatch()`: send with tools → `finish_reason:
   tool_calls` → chip → execute → append → re-send → until a normal finish
   (iteration cap ~8; stop aborts the whole loop).
@@ -637,7 +626,7 @@ first implementation of that seam, not the ceiling.
 | `POST` | `/api/engines/:name/restart` | *(v2)* restart | token |
 | `POST` | `/api/engines/:name/load` | *(v2)* `{model}` — load a model | token |
 | `POST` | `/api/engines/:name/unload` | *(v2)* `{model}` — unload | token |
-| `GET` | `/api/engines/:name/tools` | the resolved tool definitions + `source` (§4.10 tiers) | token |
+| `GET` | `/api/engines/:name/tools` | resolved definitions (`tools`) + the engine's plane candidates (`plane`) + `search_armed` + `source` (§4.10) | token |
 | `POST` | `/api/engines/:name/tool-execute` | `{tool, arguments}` → `{content, is_error, source}` — §4.10 | token |
 
 v1 ships `/`, `/api/health`, `/api/engines`, `/api/chat`. The `:name/*` control

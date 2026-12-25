@@ -113,10 +113,10 @@
         </div>
         <p class="drawer-note">
           Builtin search/fetch config rides on every tool request and wins
-          over engines.json. Per-engine routing lives on the engine cards
-          below: each card lists the tools that engine exposes — pick
-          switchchat search or fetch and it saves; that tool then runs on
-          switchchat for chats on that engine.
+          over engines.json. Per-engine decisions live on the engine cards
+          below: search and fetch are capabilities — each card's row answers
+          who does it here, the engine or switchchat — and the chat sees the
+          winner. The engine's remaining tools ride as they are.
         </p>
         <div class="drawer-label">engines</div>
         <div id="set-engines"></div>
