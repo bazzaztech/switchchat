@@ -385,10 +385,13 @@ Sidebar: list / new / rename / delete. The active engine+model is stored per thr
   the upstream read stops (§6).
 - **Delete** — turn-scoped: a turn is the user message and the whole answer after
   it, tool rounds included (a tool result is part of the answer, never a
-  standalone fragment). A user delete takes the whole turn; an assistant delete
-  takes the answer group back to its question. (The original pair-splice left
-  orphaned tool chips and final answers behind — one turn, three message
-  objects, and delete only ever saw one of them.)
+  standalone fragment). The splice extends in both directions from the clicked
+  message — back to its question, forward to the next user — so any delete in a
+  turn, user or assistant message, removes the same turn. (The original
+  pair-splice left orphaned tool chips and final answers behind; the
+  backward-only assistant fix still did, when clicked on a non-final message of
+  a tool turn — and an orphaned `role:"tool"` in the history poisons the next
+  request.)
 - **Actions** — one row per *message*, never per fragment: copy · edit (user) ·
   delete · regenerate (last). Copy hands back the **full response** — thought
   and answer as one text — because the row belongs to the message, not to

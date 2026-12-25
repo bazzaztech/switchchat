@@ -403,9 +403,9 @@ function renderMessage(m, isLast, i) {
 // ── per-message actions ─────────────────────────────────────────────────
 //
 // copy (the full response — thought + answer, as one text) · edit (user —
-// re-rolls from there) · delete (turn-scoped: a user delete takes the whole
-// turn, an assistant delete takes the answer group back to its question) ·
-// regenerate (last assistant). Icon buttons with tooltips, dimmed until
+// re-rolls from there) · delete (turn-scoped: any delete in a turn — user or
+// assistant message, first or last — removes the whole turn) · regenerate
+// (last assistant). Icon buttons with tooltips, dimmed until
 // hover — the llama.cpp webui's message-action vocabulary: lucide stroke
 // icons, currentColor.
 //
@@ -466,16 +466,16 @@ function msgAction(m, i, act, btn) {
   if (act === "delete") {
     // Turn-scoped delete: a turn is the user message and the whole answer
     // after it — tool rounds included, because a tool result is part of the
-    // answer, never a standalone fragment. User → the whole turn (up to the
-    // next user). Assistant → the answer group (back to the question).
-    // The old pair-splice left orphaned tool chips and answers behind.
+    // answer, never a standalone fragment. The splice extends in BOTH
+    // directions from the clicked message: back to its question, forward to
+    // the next user. (The backward-only assistant delete left orphaned tool
+    // results and a headless answer behind when clicked on a non-final
+    // message of a tool turn — and an orphaned role:"tool" poisons the next
+    // request's history.) Any delete in a turn removes the same turn.
     let start = i;
     let end = i;
-    if (m.role === "user") {
-      while (end + 1 < t.messages.length && t.messages[end + 1].role !== "user") end++;
-    } else {
-      while (start > 0 && t.messages[start - 1].role !== "user") start--;
-    }
+    while (start > 0 && t.messages[start - 1].role !== "user") start--;
+    while (end + 1 < t.messages.length && t.messages[end + 1].role !== "user") end++;
     t.messages.splice(start, end - start + 1);
     persistThreads();
     render();
@@ -592,7 +592,7 @@ function msgHTML(m, isUser, opts) {
     let acts = `<div class="msg-actions">`;
     acts += act("copy", "Copy");
     if (isUser) acts += act("edit", "Edit & resend");
-    acts += act("delete", isUser ? "Delete message & replies" : "Delete reply");
+    acts += act("delete", "Delete turn");
     if (!isUser && opts.last) acts += act("regen", "Regenerate");
     acts += `</div>`;
     parts.push(acts);

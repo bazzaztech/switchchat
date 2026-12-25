@@ -409,6 +409,41 @@ async function main() {
     afterUser === turnBefore - 4,
     `${turnBefore} → ${afterUser}`,
   );
+  // Delete on a NON-final message of a tool turn — the tool-calling
+  // assistant. The backward-only splice removed just that message and left
+  // the tool result and a headless final answer behind (an orphaned
+  // role:"tool" poisons the next request's history); the splice now extends
+  // in both directions, so any delete in a turn removes the same turn.
+  w.eval(`(() => {
+    const t = state.threads[0];
+    const asst = (content, toolCalls) => ({
+      role: "assistant", content, reasoning: "", thinkingOpen: false,
+      thinkingTouched: false, engine: "E", model: "M", ts: 1, timings: null,
+      toolCalls: toolCalls || [],
+      finishReason: toolCalls ? "tool_calls" : "stop", usage: null,
+    });
+    t.messages.push(
+      { role: "user", content: "q2", ts: 1 },
+      asst("", [{ id: "c1", name: "fetch", arguments: "{}" }]),
+      { role: "tool", tool_call_id: "c1", name: "fetch", content: "result", ts: 2 },
+      asst("answer"),
+    );
+    render();
+  })()`);
+  const midBefore = w.eval("state.threads[0].messages.length");
+  w.eval(`(() => { const ms = state.threads[0].messages; msgAction(ms[ms.length-3], ms.length-3, "delete"); })()`);
+  const afterMid = w.eval("state.threads[0].messages.length");
+  check(
+    "assistant delete mid-turn takes the whole turn",
+    afterMid === midBefore - 3,
+    `${midBefore} → ${afterMid}`,
+  );
+  check(
+    "mid-turn delete orphans no tool result",
+    w.eval("state.threads[0].messages.some((m) => m.role === 'tool')") === false,
+  );
+  // Clean up: the question survives the answer-group delete — take the turn.
+  w.eval(`(() => { const ms = state.threads[0].messages; msgAction(ms[0], 0, "delete"); })()`);
   // Stop mid-thought: the reply has reasoning and an empty body (an abort
   // throws past the truncation note). The action row belongs to the
   // *message*, not to a fragment — a thought-only reply still gets the full
