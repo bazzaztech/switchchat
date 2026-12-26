@@ -15,27 +15,27 @@
           <img class="logo-mark" src="/switchchat.png?v=2" alt="switchchat" />
           switchchat
         </span>
-          <button id="new-session" class="icon-btn" title="New chat">＋</button>
+          <button id="new-session" class="icon-btn" title="New chat"><span data-icon="plus"></span></button>
         </div>
         <input id="session-search" type="search" placeholder="filter sessions…" autocomplete="off" />
         <nav id="session-list"></nav>
         <div class="sidebar-foot">
-          <button id="export-json" class="icon-btn" title="Export all threads as JSON">⬇ json</button>
-          <button id="export-md" class="icon-btn" title="Export active thread as Markdown">⬇ md</button>
-          <label class="icon-btn" title="Import threads from JSON">⬆ import
+          <button id="export-json" class="icon-btn" title="Export all threads as JSON"><span data-icon="download" data-icon-size="14"></span>json</button>
+          <button id="export-md" class="icon-btn" title="Export active thread as Markdown"><span data-icon="download" data-icon-size="14"></span>md</button>
+          <label class="icon-btn" title="Import threads from JSON"><span data-icon="upload" data-icon-size="14"></span>import
             <input id="import-file" type="file" accept="application/json" hidden />
           </label>
-          <button id="theme-toggle" class="icon-btn" title="Toggle theme">◐ theme</button>
+          <button id="theme-toggle" class="icon-btn" title="Toggle theme"><span data-icon="contrast" data-icon-size="14"></span>theme</button>
         </div>
       </aside>
 
       <main id="main">
         <header id="topbar">
-          <button id="sidebar-toggle" class="icon-btn" title="Sessions">☰</button>
+          <button id="sidebar-toggle" class="icon-btn" title="Sessions"><span data-icon="menu"></span></button>
           <span id="topbar-title">switchchat</span>
           <div id="picker"></div>
-          <button id="memories-btn" class="icon-btn" title="Memories">✎</button>
-          <button id="gear" class="icon-btn" title="Settings">⚙</button>
+          <button id="memories-btn" class="icon-btn" title="Memories"><span data-icon="bookmark"></span></button>
+          <button id="gear" class="icon-btn" title="Settings"><span data-icon="gear"></span></button>
         </header>
 
         <div id="switch-status" hidden title="click to dismiss"></div>
@@ -55,7 +55,7 @@
                 <option value="medium">medium</option>
                 <option value="high">high</option>
               </select>
-              <button id="send" title="Send">↑</button>
+              <button id="send" title="Send"><span data-icon="arrowUp" data-icon-size="16"></span></button>
             </div>
           </div>
         </div>
@@ -67,7 +67,7 @@
       <aside id="drawer">
       <div class="drawer-head">
         <span>settings</span>
-        <button id="drawer-close" class="icon-btn" title="Close">✕</button>
+        <button id="drawer-close" class="icon-btn" title="Close"><span data-icon="x"></span></button>
       </div>
       <div class="drawer-body">
         <label class="drawer-field">
@@ -137,11 +137,11 @@
       <aside id="memories-drawer">
         <div class="drawer-head">
           <span>memories</span>
-          <button id="memories-close" class="icon-btn" title="Close">✕</button>
+          <button id="memories-close" class="icon-btn" title="Close"><span data-icon="x"></span></button>
         </div>
         <div class="drawer-body">
           <div id="memories-list"></div>
-          <button id="memory-new" class="memory-new">＋ new memory</button>
+          <button id="memory-new" class="memory-new"><span data-icon="plus" data-icon-size="14"></span>new memory</button>
           <p class="drawer-note">
             Reusable context, kept in the browser. Attach memories from the
             composer — each becomes a <code>[memory: title]</code> block at the

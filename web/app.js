@@ -197,12 +197,12 @@ function renderSidebar() {
 
     const actions = document.createElement("div");
     actions.className = "session-actions";
-    const rename = iconButton("✎", "Rename");
+    const rename = iconButton("edit", "Rename");
     rename.onclick = (e) => {
       e.stopPropagation();
       renameSession(t.id);
     };
-    const del = iconButton("✕", "Delete");
+    const del = iconButton("x", "Delete");
     del.onclick = (e) => {
       e.stopPropagation();
       deleteSession(t.id);
@@ -224,10 +224,10 @@ function renderSidebar() {
   }
 }
 
-function iconButton(label, title) {
+function iconButton(name, title, size = 14) {
   const b = document.createElement("button");
   b.className = "icon-btn";
-  b.textContent = label;
+  b.innerHTML = icon(name, size);
   b.title = title;
   return b;
 }
@@ -290,7 +290,7 @@ function renderTabs() {
     const close = document.createElement("span");
     close.className = "tab-close";
     close.title = "Close tab";
-    close.textContent = "✕";
+    close.innerHTML = icon("x", 12);
     close.onclick = (e) => {
       e.stopPropagation();
       closeTab(id);
@@ -442,12 +442,54 @@ function renderMessage(m, isLast, i, turnEnd) {
 // reply stopped mid-thought, whose content is empty but whose reasoning is
 // not (the old `content || error` gate left it action-less).
 
+// ── icons (§4.12) ─────────────────────────────────────────────────────────
+//
+// One family, one dialect: the 24×24 grid, stroke 2, round caps and joins,
+// `currentColor` — the message-action row's idiom, extended to the whole
+// app. `icon(name, size)` is the only way a mark enters the DOM; static
+// markup carries `<span data-icon="name">` placeholders that boot fills
+// from the same source. Sizes: 16 in the bar and the sidebar, 14 in the
+// chips, actions and text buttons. Stroke, not fill — the weight comes
+// from one stroke on one grid, rendered a touch larger than the font
+// glyphs it replaced, and `currentColor` means the icon dims and lights
+// with its button. The old set was four dialects: monochrome text glyphs,
+// these SVGs, emoji (🔍 📎 📝 — platform-rendered, the heaviest things in
+// the UI), and typography-as-state. One family now; the state dots and the
+// thought marks (● ▾ ▸ ◦) stay typographic — they're punctuation.
+
+const P = {
+  menu: `<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>`,
+  plus: `<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>`,
+  bookmark: `<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>`,
+  gear: `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>`,
+  download: `<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>`,
+  upload: `<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>`,
+  contrast: `<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/>`,
+  arrowUp: `<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>`,
+  square: `<rect x="7" y="7" width="10" height="10" rx="1.5"/>`,
+  x: `<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>`,
+  search: `<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>`,
+  paperclip: `<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.49"/>`,
+  warning: `<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>`,
+  copy: `<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>`,
+  edit: `<path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/>`,
+  delete: `<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>`,
+  regen: `<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>`,
+  check: `<path d="M20 6 9 17l-5-5"/>`,
+};
+
+function icon(name, size = 14) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${P[name]}</svg>`;
+}
+
+/// The action row's five — the family the whole app now speaks, rebuilt
+/// from the same source (the copy-flash check reads the check's path).
 const ICONS = {
-  copy: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
-  edit: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg>`,
-  delete: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`,
-  regen: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>`,
-  check: `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
+  copy: icon("copy"),
+  edit: icon("edit"),
+  delete: icon("delete"),
+  regen: icon("regen"),
+  check: icon("check"),
 };
 
 // Code-block chrome — the llama.cpp webui's vocabulary: a header with the
@@ -599,15 +641,13 @@ function toolChipInfo(c) {
   const title = failed
     ? `${c.name}${where} — failed: ${c.error || "tool failed"}`
     : `${c.name}${where}${first ? " — " + first : ""}`;
-  const label =
-    `🔍 ${c.name}${first ? " · " + String(first).slice(0, 60) : ""}` +
-    (failed ? " · ⚠ failed" : "");
+  const label = `${c.name}${first ? " · " + String(first).slice(0, 60) : ""}`;
   return { failed, title, label };
 }
 
 function toolChipHTML(c) {
   const i = toolChipInfo(c);
-  return `<div class="tool-chip${i.failed ? " failed" : ""}" title="${esc(i.title)}">${esc(i.label)}</div>`;
+  return `<div class="tool-chip${i.failed ? " failed" : ""}" title="${esc(i.title)}">${icon("search")}${esc(i.label)}${i.failed ? ` · ${icon("warning", 12)} failed` : ""}</div>`;
 }
 
 /// One message's innards: role line, thinking block, body, error, stats,
@@ -648,7 +688,7 @@ function msgHTML(m, isUser, opts) {
     parts.push(`<div class="msg-body">${sanitizeHTML(marked.parse(m.content))}</div>`);
   }
 
-  if (m.error) parts.push(`<div class="msg-error">⚠ ${esc(m.error)}</div>`);
+  if (m.error) parts.push(`<div class="msg-error">${icon("warning", 14)} ${esc(m.error)}</div>`);
   if (m.timings || m.usage) {
     const stats = statsLine(m);
     if (stats) parts.push(`<div class="stats">${esc(stats)}</div>`);
@@ -1213,15 +1253,18 @@ function renderStream() {
   for (let i = 0; i < (reply.toolCalls?.length || 0); i++) {
     const c = reply.toolCalls[i];
     const info = toolChipInfo(c);
+    const html = `${icon("search")}${esc(info.label)}${info.failed ? ` · ${icon("warning", 12)} failed` : ""}`;
     if (!chips[i]) {
       const chip = document.createElement("div");
       chip.className = "tool-chip" + (info.failed ? " failed" : "");
-      chip.textContent = info.label;
+      chip.dataset.label = info.label;
+      chip.innerHTML = html;
       chip.title = info.title;
       streamNode.insertBefore(chip, streamNode.querySelector(".msg-body") || null);
       chips.push(chip);
-    } else if (chips[i].textContent !== info.label) {
-      chips[i].textContent = info.label;
+    } else if (chips[i].dataset.label !== info.label) {
+      chips[i].dataset.label = info.label;
+      chips[i].innerHTML = html;
       chips[i].title = info.title;
       chips[i].className = "tool-chip" + (info.failed ? " failed" : "");
     }
@@ -1246,7 +1289,7 @@ function renderStream() {
     errNode.className = "msg-error";
     streamNode.appendChild(errNode);
   }
-  if (errNode) errNode.textContent = `⚠ ${reply.error}`;
+  if (errNode) errNode.innerHTML = `${icon("warning", 14)} ${esc(reply.error)}`;
   let statsNode = streamNode.querySelector(".stats");
   if ((reply.timings || reply.usage) && !statsNode) {
     statsNode = document.createElement("div");
@@ -1283,7 +1326,7 @@ function finalizeStream() {
 
 function setSendStreaming(on) {
   $send.classList.toggle("streaming", on);
-  $send.textContent = on ? "◼" : "↑";
+  $send.innerHTML = icon(on ? "square" : "arrowUp", 16);
   $send.title = on ? "Stop" : "Send";
 }
 
@@ -1337,7 +1380,7 @@ function updatePasteChip() {
     });
   }
   chip.innerHTML =
-    `<span>📎 pasted text · ${len} chars</span>` +
+    `<span>${icon("paperclip")} pasted text · ${len} chars</span>` +
     (pasteCollapsed
       ? `<button data-act="expand">expand</button>`
       : `<button data-act="collapse">collapse</button>`);
@@ -1492,7 +1535,7 @@ function renderPicker() {
   // catalog, so freshness matters even when nothing is open.
   const refresh = document.createElement("button");
   refresh.className = "icon-btn picker-refresh";
-  refresh.textContent = "⟳";
+  refresh.innerHTML = icon("regen", 14);
   refresh.title = "Refresh engines";
   refresh.onclick = (e) => {
     e.stopPropagation();
@@ -1561,7 +1604,7 @@ function pickerPanel() {
       if (selected) {
         const check = document.createElement("span");
         check.className = "pmodel-check";
-        check.textContent = "✓";
+        check.innerHTML = icon("check", 12);
         row.append(check);
       }
       // Registry rows gate even on a stopped engine (§4.3: "Start SPLASH
@@ -1596,7 +1639,7 @@ function refreshRow() {
   row.className = "refresh-row";
   const btn = document.createElement("button");
   btn.className = "icon-btn";
-  btn.textContent = "⟳ refresh";
+  btn.innerHTML = icon("regen", 14) + " refresh";
   btn.onclick = (e) => {
     e.stopPropagation(); // same detached-target trap as the picker button
     fetchCatalog();
@@ -2302,7 +2345,7 @@ function renderMemoryChips() {
     chip.className = "memory-chip";
     chip.title = m.content.slice(0, 200);
     const label = document.createElement("span");
-    label.textContent = `📝 ${m.title || "(untitled)"}`;
+    label.innerHTML = `${icon("bookmark")} ${esc(m.title || "(untitled)")}`;
     const x = document.createElement("button");
     x.title = "Remove";
     x.textContent = "✕";
@@ -2335,6 +2378,12 @@ function bakeMemories(text) {
 
 if (!activeThread() && state.threads.length) {
   state.activeId = state.threads[0].id;
+}
+// One family, one source: the static markup carries `<span data-icon>`
+// placeholders; boot fills them from P — the same `icon()` the dynamic
+// marks use.
+for (const el of document.querySelectorAll("[data-icon]")) {
+  el.innerHTML = icon(el.dataset.icon, Number(el.dataset.iconSize) || 16);
 }
 refreshMemorySelect();
 render();

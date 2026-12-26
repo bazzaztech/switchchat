@@ -1036,15 +1036,13 @@ async function main() {
   // head of the message, part of its text from send on. No message-side
   // chip: the block *is* the record.
   check("the topbar carries the memories icon", d.getElementById("memories-btn") !== null);
-  // The bar's icon language is monochrome text glyphs (☰ ✕ ＋ ◐ ⚙) — the
-  // icon must speak it. 📝 was a color emoji, the only one in the bar;
-  // ✎ (U+270E) has no emoji variant, so it always renders in the font
-  // color. The chips keep their emoji vocabulary (🔍 📎 📝) — a different
-  // neighborhood, internally consistent.
+  // The memories mark is the bookmark from the one family (§4.12) —
+  // saved/kept, not write/notes; the pencil is rename's. (Before the
+  // family sweep it was ✎, a text glyph; before that, 📝.)
   check(
-    "the memories icon speaks the topbar's language",
-    (d.getElementById("memories-btn") || {}).textContent === "✎",
-    JSON.stringify((d.getElementById("memories-btn") || {}).textContent),
+    "the memories mark is the bookmark",
+    !!d.getElementById("memories-btn")?.querySelector("[data-icon='bookmark'] svg"),
+    JSON.stringify(d.getElementById("memories-btn")?.innerHTML),
   );
   if (d.getElementById("memories-btn")) {
     w.eval(`(() => {
@@ -1174,6 +1172,65 @@ async function main() {
     })()`);
   }
   w.eval("selectedModelState = window.__smsOrig;");
+
+  // 6d. One icon family (§4.12, 4.29): every mark in the app is an SVG
+  // from the same 24-grid — stroke 2, currentColor, 16 in the bar, 14 in
+  // the chips and actions. No emoji (🔍 📎 📝 rendered per platform), no
+  // font glyphs of uneven weight. The chrome carries `data-icon`
+  // placeholders boot fills; chips, the error line and the action rows
+  // build from the same `icon()`.
+  check(
+    "the topbar icons are one family",
+    ["sidebar-toggle", "memories-btn", "gear"].every((id) =>
+      d.getElementById(id)?.querySelector("svg"),
+    ),
+  );
+  check("the send button is an icon", !!d.getElementById("send").querySelector("svg"));
+  // The chip leads and the error line: seed all three chip kinds and one
+  // error, then assert every lead is an svg and no emoji survives.
+  w.eval(`(() => {
+    memories = [{ id: "m1", title: "server setup", content: "SSH on port 2222.", ts: 1, updated: 1 }];
+    persistMemories();
+    refreshMemorySelect();
+    memoryAttached = ["m1"];
+    renderMemoryChips();
+    const t = state.threads[0];
+    t.messages = [
+      { role: "user", content: "q", ts: 1 },
+      { role: "assistant", content: "an answer", reasoning: "", thinkingOpen: false, thinkingTouched: false, engine: "E", model: "M", ts: 2, timings: null, toolCalls: [{ id: "c1", name: "web_search", arguments: '{"query":"x"}', isError: true, error: "HTTP 404", source: "builtin" }], finishReason: "tool_calls", usage: null, error: "stopped at the cap" },
+    ];
+    state.activeId = t.id;
+    renderChat();
+    document.getElementById("input").value = "x".repeat(700);
+    updatePasteChip();
+  })()`);
+  const chipLeads = [...d.querySelectorAll(".tool-chip, .memory-chip, #paste-chip")];
+  check(
+    "the chip leads are icons",
+    chipLeads.length >= 3 && chipLeads.every((el) => el.querySelector("svg")),
+    String(chipLeads.length),
+  );
+  check(
+    "no emoji survives in the chips",
+    !chipLeads.some((el) => /[🔍📎📝⚠]/.test(el.textContent)),
+  );
+  check("the error line is an icon", !!d.querySelector(".msg-error svg"));
+  check(
+    "the session actions are icons",
+    [...d.querySelectorAll(".session-actions .icon-btn")].every((b) => b.querySelector("svg")),
+  );
+  // Clean up: the thread's seed, the paste chip, the library.
+  w.eval(`(() => {
+    state.threads[0].messages = [];
+    memoryAttached = [];
+    memories = [];
+    persistMemories();
+    refreshMemorySelect();
+    renderMemoryChips();
+    document.getElementById("input").value = "";
+    updatePasteChip();
+    renderChat();
+  })()`);
 
   // 7. The inline dialog — no native popups (AGENTS convention). Rename,
   // delete-confirm and the token ask are modals: inspectable, themed,

@@ -70,6 +70,10 @@ html, body {
 .logo-mark { width: 20px; height: 20px; flex-shrink: 0; }
 
 .icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   background: none;
   border: none;
   color: var(--fg-dim);
@@ -77,6 +81,14 @@ html, body {
   cursor: pointer;
   padding: 4px 8px;
   border-radius: 6px;
+}
+
+/* Icons that sit inline with text — chips, the error line, the small
+   marks — ride the text line, not below it. (The buttons are flex; their
+   icons center on their own.) */
+.tool-chip svg, .memory-chip svg, #paste-chip svg, .msg-error svg,
+.tab-close svg, .pmodel-check svg {
+  vertical-align: -2px;
 }
 .icon-btn:hover { background: var(--bg3); color: var(--fg); }
 
@@ -455,6 +467,9 @@ html, body {
   width: 34px;
   height: 34px;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   border-radius: 10px;
   background: var(--accent);
@@ -897,6 +912,10 @@ html, body {
 }
 .memory-new {
   margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   background: none;
   border: 1px dashed var(--border);
   border-radius: 8px;

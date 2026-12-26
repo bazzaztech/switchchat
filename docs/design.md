@@ -711,6 +711,42 @@ is none. The message itself is the record of what rode.
 - **Empty library**: the selector shows only its none option; the drawer an
   empty list and the "+ new" button.
 
+### 4.12 Icons — one family
+
+**As built (4.29):** `web/app.js` — the `P` path map, `icon(name, size)`,
+`ICONS` rebuilt from the same source; the static markup's `data-icon`
+placeholders, boot-filled. Frontend only.
+
+The UI used to speak **four dialects**: monochrome text glyphs in the chrome
+(☰ ✕ ＋ ◐ ⚙ — thin, uneven weight, no shared grid, and `⬇` can render as
+emoji on some platforms), the message-action row's inline SVGs, **emoji** in
+the chips (🔍 📎 📝 — platform-rendered, full color, the heaviest things in
+the UI, clashing with the thin glyphs around them), and typography-as-state.
+The memories icon exposed it: 📝 was the only color emoji in a bar of
+monochrome glyphs.
+
+**One family now** — the action row's idiom extended app-wide: 24×24 grid,
+stroke 2, round caps and joins, `currentColor`, `fill="none"`.
+`icon(name, size)` is the only way a mark enters the DOM; static markup
+carries `<span data-icon="name">` placeholders that boot fills from the same
+source. Sizes: 16 in the bar and the sidebar, 14 in the chips, actions and
+text buttons. Stroke, not fill — the weight comes from one stroke on one
+grid, rendered a touch larger than the font glyphs it replaced, and
+`currentColor` means the icon dims and lights with its button.
+
+- **The set**: menu · plus · **bookmark** · gear · download · upload ·
+  contrast · arrow-up · square · x · search · paperclip · warning — plus the
+  action row's five (copy · edit · delete · regen · check), now rebuilt from
+  the same paths.
+- **The memories mark is the bookmark** — *saved/kept*, not *write/notes*;
+  the pencil (`edit`) is rename's alone. The memory chip wears the same
+  bookmark.
+- **Typographic, deliberately**: the state dots (●), the thought marks
+  (◦ ▾ ▸), the ⌘K hint, the selector's option label — punctuation, not
+  icons.
+- The chips' lead icons and the error line's warning are the same family;
+  the chip-fail suffix reads `· [warning] failed`.
+
 ---
 
 ## 5. API surface
