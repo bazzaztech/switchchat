@@ -324,12 +324,21 @@ function renderChat() {
   // assistant message that called them (§4.10).
   t.messages.forEach((m, i) => {
     if (m.role === "tool") return;
-    $messages.append(renderMessage(m, i === t.messages.length - 1, i));
+    // The action row belongs to the message — and a user message is always
+    // its own, but an assistant message carries the row only at the end of
+    // its answer group: an intermediate tool round is part of the answer,
+    // not a standalone (its delete takes the whole turn, its copy a
+    // fragment), and every round thinks — so every round's row made one
+    // answer look like a stack of little messages. The chips are the
+    // rounds' windows; the row is the answer's.
+    const next = t.messages[i + 1];
+    const turnEnd = !next || next.role === "user";
+    $messages.append(renderMessage(m, i === t.messages.length - 1, i, turnEnd));
   });
   scrollBottom();
 }
 
-function renderMessage(m, isLast, i) {
+function renderMessage(m, isLast, i, turnEnd) {
   const t = activeThread();
   const wrap = document.createElement("div");
   const isUser = m.role === "user";
@@ -372,6 +381,7 @@ function renderMessage(m, isLast, i) {
   wrap.innerHTML = msgHTML(m, isUser, {
     static: true,
     last: isLast,
+    turnEnd: turnEnd !== false,
     streaming: false,
   });
   wrap.querySelectorAll(".msg-act").forEach((btn) => {
@@ -618,7 +628,7 @@ function msgHTML(m, isUser, opts) {
     if (stats) parts.push(`<div class="stats">${esc(stats)}</div>`);
   }
 
-  if (opts.static && (m.content || m.error || m.reasoning)) {
+  if (opts.static && (isUser || opts.turnEnd !== false) && (m.content || m.error || m.reasoning)) {
     const act = (name, title) =>
       `<button class="msg-act" data-act="${name}" title="${title}">${ICONS[name]}</button>`;
     let acts = `<div class="msg-actions">`;

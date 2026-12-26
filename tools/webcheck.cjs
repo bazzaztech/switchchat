@@ -535,15 +535,15 @@ async function main() {
   // pair-splice left the tool results and the final answer behind.
   w.eval(`(() => {
     const t = state.threads[0];
-    const asst = (content, toolCalls) => ({
-      role: "assistant", content, reasoning: "", thinkingOpen: false,
+    const asst = (content, toolCalls, reasoning) => ({
+      role: "assistant", content, reasoning: reasoning || "", thinkingOpen: false,
       thinkingTouched: false, engine: "E", model: "M", ts: 1, timings: null,
       toolCalls: toolCalls || [],
       finishReason: toolCalls ? "tool_calls" : "stop", usage: null,
     });
     t.messages.push(
       { role: "user", content: "q", ts: 1 },
-      asst("", [{ id: "c1", name: "fetch", arguments: "{}" }]),
+      asst("a thought mid-answer", [{ id: "c1", name: "fetch", arguments: "{}" }], "let me check"),
       { role: "tool", tool_call_id: "c1", name: "fetch", content: "result", ts: 2 },
       asst("answer"),
     );
@@ -551,6 +551,27 @@ async function main() {
   })()`);
   const turnBefore = w.eval("state.threads[0].messages.length");
   check("tool round renders as one turn", w.eval("document.querySelectorAll('.msg').length") === 3, String(w.eval("document.querySelectorAll('.msg').length")));
+  // The action row belongs to the answer, not to each of its fragments:
+  // every tool round thinks (reasoning is preserved by default), so every
+  // round's row made one answer look like a stack of little messages —
+  // and each "delete" took the whole turn. The chips are the rounds'
+  // windows; the row is the answer's. (Red-first: the mid-answer round
+  // used to carry copy·delete after its chip.)
+  const asstNodes = d.querySelectorAll(".msg-assistant");
+  check(
+    "mid-answer round: chip, no row",
+    asstNodes[0].querySelectorAll(".tool-chip").length === 1 &&
+      !asstNodes[0].querySelector(".msg-actions"),
+    asstNodes[0] ? `${asstNodes[0].querySelectorAll(".tool-chip").length} chips, row: ${!!asstNodes[0].querySelector(".msg-actions")}` : "(no msg)",
+  );
+  check(
+    "the answer's end carries the row",
+    !!asstNodes[asstNodes.length - 1].querySelector(".msg-actions"),
+  );
+  check(
+    "the question keeps its row",
+    !!d.querySelector(".msg-user .msg-actions"),
+  );
   w.eval(`(() => { const ms = state.threads[0].messages; msgAction(ms[ms.length-1], ms.length-1, "delete"); })()`);
   const afterAsst = w.eval("state.threads[0].messages.length");
   check(

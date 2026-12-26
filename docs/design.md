@@ -431,7 +431,12 @@ Sidebar: list / new / rename / delete. The active engine+model is stored per thr
   a tool turn — and an orphaned `role:"tool"` in the history poisons the next
   request.)
 - **Actions** — one row per *message*, never per fragment: copy · edit (user) ·
-  delete · regenerate (last message, any role). Copy hands back the **full
+  delete · regenerate (last message, any role). A user message is always its
+  own; an assistant message carries the row only at the **end of its answer
+  group** — an intermediate tool round is part of the answer, not a standalone
+  (every round thinks, so every round's row made one answer look like a stack
+  of little messages — and each "delete" took the whole turn; the chips are
+  the rounds' windows, the row is the answer's). Copy hands back the **full
   response** — thought and answer as one text — because the row belongs to the
   message, not to whatever fragment is visible. A reply stopped mid-thought
   (body empty, reasoning not) gets the full row too; the old `content || error`

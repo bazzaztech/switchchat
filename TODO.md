@@ -247,6 +247,12 @@
   - **deps:** 2.3
   - **✓ 2026-12-26** — `src/relay.rs`: the payload EOF branches on the framing — `Mode::Eof` ⇒ `Clean`, chunked/length ⇒ `UpstreamEof`; `Mode`/`PumpEnd` docs updated. 3 pump unit tests (head consumed as `chat_inner` does — the pump starts at the body): close-delimited clean, chunked+zero chunk, chunked cut. Red 1/3, 3/3 after; 81 Rust tests. Live: a SPLASH chat through the new binary answers with `[DONE]` and a silent console. design.md §4.6/§6 + the record.
 
+- [x] **4.25 · the row is the answer's, not the round's**
+  - **Do:** the owner: "in the webui we end up with 'delete' and 'copy' after each tool call — makes it look confusing." Every tool round is its own assistant message, and the action-row gate is `content || error || reasoning` — the model preserves reasoning by default, so every round thinks, and every thought renders a copy·delete row after its chip. One answer looked like a stack of little messages, and each "delete" is turn-scoped — the round-1 delete takes the whole answer, rounds included. The row belongs to the message, and an intermediate tool round is a fragment of the answer, not a message of its own: the chips are the rounds' windows, the row is the answer's.
+  - **Done when:** an assistant message carries the action row only at the end of its answer group (next message is a user, or none); user messages keep theirs; mid-answer rounds render chip + thought + body, no row; webcheck red-first (the mid-answer round's row); design.md §4.8.
+  - **deps:** 4.21
+  - **✓ 2026-12-26** — `web/app.js`: `renderChat` computes the turn end (`!next || next.role === "user"`), `renderMessage` passes it, `msgHTML` gates the row on `isUser || turnEnd`. webcheck: the mid-answer round's chip-without-row, the answer's end and the question keep theirs — red 1/109, 109/109 after. design.md §4.8 (Actions) + the record.
+
 - [x] **4.4 · packaging & release** *(GitHub Actions deferred — the last open piece)*
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.
