@@ -544,6 +544,22 @@ answering "unknown tool" for a tool whose owner was simply offline. The
 builtin tier is what that borrowing was standing in for; switchchat now
 supplies its own tools, and the borrowing is gone.)
 
+**Fetch returns the page, not its bootstrap.** `web_fetch`'s strip is crude
+by design — no DOM, no crates — but a `<`/`>` flip alone is not crude enough:
+it drops tags and keeps everything between them, and every modern page
+carries tens of KB of bootstrap inside them. GitHub's releases page strips
+to a wall of `{"imports":…` — the import map at character 749, inside
+`<script type="importmap">` — and the fetch cap means the model never
+reaches the page text at the end. The model, seeing a wall of JSON, fetches
+another URL, gets another wall, and keeps asking until the 8-round cap names
+it (splash.log: eight rounds of 20k-char fetch results in twelve seconds).
+The strip drops the raw-text elements' contents (`script`, `style`,
+`noscript`, `template`) and comments, scans tags attribute-aware (a `>`
+inside quotes doesn't end a tag), and decodes the common entities and
+numeric references. The fetch also carries a browser UA: the bare ureq
+default 403s on half the web, and "HTTP 403" as a tool result is fetch
+quality the cap then pays for.
+
 **Search and fetch are capabilities — and each capability has exactly one
 source per engine: the user's choice.** A plane tool with a `query`
 parameter *is* the search capability; one with a `url` parameter *is* the

@@ -156,6 +156,9 @@ pub struct BuiltinExecutor {
     pub fetch_max: usize,
 }
 
+/// The fetch's UA — a plain desktop Chrome string; see `fetch`.
+const FETCH_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
 impl Executor for BuiltinExecutor {
     fn execute(&self, tool: &str, arguments: &Value) -> Result<String, String> {
         match tool {
@@ -216,6 +219,10 @@ impl BuiltinExecutor {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(3))
             .timeout_read(Duration::from_secs(15))
+            // A browser UA: the bare ureq default 403s on half the web, and
+            // the model asked for these pages — "HTTP 403" as a tool result
+            // is fetch quality the 8-round cap then pays for.
+            .user_agent(FETCH_USER_AGENT)
             .build();
         let resp = agent.get(url).call().map_err(|e| e.to_string())?;
         if resp.status() != 200 {
@@ -239,19 +246,144 @@ fn urlencoding(s: &str) -> String {
         .collect()
 }
 
-/// Crude tag stripper for web_fetch: keep text, drop markup.
+/// Elements whose contents are code or data, never text: a `<`/`>` flip
+/// keeps every JSON island, import map, and CSS rule inside them — every
+/// modern page carries tens of KB of bootstrap, and GitHub's releases page
+/// strips to a wall of `{"imports":...` that the fetch cap never lets the
+/// model get past (splash.log: eight rounds of 20k-char fetch results, then
+/// the cap — the model kept fetching because every fetch was a bootstrap).
+/// Their contents drop with the tags.
+const RAW_TEXT: [&str; 4] = ["script", "style", "noscript", "template"];
+
+/// Crude tag stripper for web_fetch: keep the page's text, drop the markup —
+/// tags, comments, and the raw-text elements' contents. The tag scan is
+/// attribute-aware (a `>` inside quotes doesn't end a tag), common entities
+/// and numeric references decode, and a `<` that opens no tag stays literal.
+/// Crude is the point: no DOM, no crates — the model gets the page, not its
+/// bootstrap.
 fn strip_tags(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut in_tag = false;
-    for c in html.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(c),
-            _ => {}
+    let b = html.as_bytes();
+    let n = b.len();
+    let mut out = String::with_capacity(html.len() / 4);
+    let mut i = 0;
+    while i < n {
+        if b[i] == b'<'
+            && i + 1 < n
+            && (b[i + 1].is_ascii_alphabetic() || matches!(b[i + 1], b'/' | b'!' | b'?'))
+        {
+            // A comment — drop through its end (an unterminated one drops the rest).
+            if html[i..].starts_with("<!--") {
+                i += match html[i + 4..].find("-->") {
+                    Some(k) => 4 + k + 3,
+                    None => n - i,
+                };
+                continue;
+            }
+            let closing = b[i + 1] == b'/';
+            let mut j = i + 1;
+            if closing {
+                j += 1;
+            }
+            let name_start = j;
+            while j < n && (b[j].is_ascii_alphanumeric() || b[j] == b'-') {
+                j += 1;
+            }
+            let name = html[name_start..j].to_ascii_lowercase();
+            // Attributes — to the first `>` outside quotes.
+            let mut quote = 0u8;
+            while j < n {
+                let q = b[j];
+                if quote != 0 {
+                    if q == quote {
+                        quote = 0;
+                    }
+                } else if q == b'"' || q == b'\'' {
+                    quote = q;
+                } else if q == b'>' {
+                    j += 1;
+                    break;
+                }
+                j += 1;
+            }
+            // A raw-text element — drop through its closing tag.
+            if !closing && RAW_TEXT.contains(&name.as_str()) {
+                i = find_close_tag(html, j, &name).unwrap_or(n);
+                continue;
+            }
+            i = j;
+            continue;
         }
+        if b[i] == b'&' {
+            match decode_entity(&html[i..]) {
+                Some((ch, len)) => {
+                    out.push(ch);
+                    i += len;
+                }
+                None => {
+                    out.push('&');
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        let ch = html[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The position just past `</name>` — a raw-text element's closing tag,
+/// case-insensitive, at a name boundary. `None` when the element is never
+/// closed (its contents run to the end).
+fn find_close_tag(html: &str, from: usize, name: &str) -> Option<usize> {
+    let b = html.as_bytes();
+    let nb = name.as_bytes();
+    let mut i = from;
+    while i + 1 < b.len() {
+        if b[i] == b'<' && b[i + 1] == b'/' {
+            let mut j = i + 2;
+            let mut k = 0;
+            while k < nb.len() && j < b.len() && b[j].to_ascii_lowercase() == nb[k] {
+                j += 1;
+                k += 1;
+            }
+            if k == nb.len() {
+                let boundary = b.get(j).copied();
+                if boundary.is_none_or(|c| c.is_ascii_whitespace() || c == b'>' || c == b'/') {
+                    return html[i..].find('>').map(|g| i + g + 1);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The entities and numeric references a page actually carries. Anything
+/// else stays literal — a bare `&` is text.
+fn decode_entity(s: &str) -> Option<(char, usize)> {
+    for (name, ch) in [
+        ("&amp;", '&'),
+        ("&lt;", '<'),
+        ("&gt;", '>'),
+        ("&quot;", '"'),
+        ("&apos;", '\''),
+        ("&nbsp;", ' '),
+    ] {
+        if s.starts_with(name) {
+            return Some((ch, name.len()));
+        }
+    }
+    let rest = s.strip_prefix("&#")?;
+    let (radix, body) = match rest.as_bytes().first() {
+        Some(b'x') | Some(b'X') => (16, &rest[1..]),
+        _ => (10, rest),
+    };
+    let end = body.find(';')?;
+    let v = u32::from_str_radix(&body[..end], radix).ok()?;
+    let ch = char::from_u32(v)?;
+    Some((ch, 2 + usize::from(radix == 16) + end + 1))
 }
 
 /// One plane candidate: list path, execute path, execute args key.
@@ -1059,6 +1191,57 @@ mod tests {
         assert_eq!(
             (content.as_str(), is_error, src),
             ("unknown tool: nope", true, SRC_BUILTIN)
+        );
+    }
+
+    /// The live shape of the cap bug: a page whose bootstrap is a JSON
+    /// island. A `<`/`>` flip keeps the island's text, and the fetch cap
+    /// means the model sees only the island — GitHub's releases page strips
+    /// to `{"imports":...` and the model keeps fetching (splash.log: eight
+    /// rounds of 20k-char fetch results, then the cap). The raw-text
+    /// contents, the comment, and the attribute `>` all stay out; the page
+    /// text survives; entities decode.
+    #[test]
+    fn strip_tags_drops_bootstrap_and_keeps_the_page() {
+        let html = r#"<!DOCTYPE html>
+<html><head>
+<script type="importmap">{"imports":{"@github/wp-runtime":"https://x/y.js"}}</script>
+<style>body{color:red}</style>
+<meta charset="utf-8">
+</head>
+<body>
+<!-- a comment with <markup> inside -->
+<h1>Releases</h1>
+<p>Latest stable: v1.2.0 &amp; nightlies — em&#8212;dash, apos&apos; and quot.&lt;tag&gt;</p>
+<div title="attr &gt; leak">Body text.</div>
+<script>var x = 1;</script>
+<p>After the script.</p>
+</body></html>"#;
+        let text = strip_tags(html);
+        assert!(
+            !text.contains("imports"),
+            "the import map is bootstrap, not text: {text}"
+        );
+        assert!(!text.contains("color:red"), "CSS is bootstrap, not text");
+        assert!(!text.contains("a comment"), "comments are not text");
+        assert!(!text.contains("<markup>"), "comment markup is not text");
+        assert!(
+            !text.contains("attr > leak"),
+            "a quoted > doesn't end the tag"
+        );
+        assert!(!text.contains("DOCTYPE"), "the doctype is not text");
+        assert!(text.contains("Releases"), "the page text survives");
+        assert!(
+            text.contains("Body text."),
+            "text after an attribute-laden tag survives"
+        );
+        assert!(
+            text.contains("After the script."),
+            "text after a script survives"
+        );
+        assert!(
+            text.contains("v1.2.0 & nightlies — em—dash, apos' and quot.<tag>"),
+            "entities decode: {text}"
         );
     }
 
