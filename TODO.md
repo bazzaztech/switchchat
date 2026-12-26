@@ -235,6 +235,12 @@
   - **deps:** 4.21
   - **✓ 2026-12-26** — `web/app.js`: the execute outcome rides on the call (`isError`/`error`/`source`); `toolChipInfo`/`toolChipHTML` are the one chip renderer (static + streaming stay in step); the cap names itself on the last reply (`rounds >= 8`); `truncationNote` gains the missing-call and zero-token witnesses (the `produced` gate is gone — a drop with nothing produced is the emptiest "chat just stops"); a non-OK tool-execute carries its body's error. `style.css`: `.tool-chip.failed`. Webcheck 6b: three pure witnesses + the stubbed eight-round failing loop — red 6/103 against the live old build, 103/103 after; 78 Rust tests. design.md §4.10 ("every exit is witnessed") + the record.
 
+- [x] **4.23 · regen follows a deleted answer**
+  - **Do:** the owner: "if i delete a message, i should be able to 'Regenerate' — does that make sense?" It does: delete the answer and the thread ends on the question, but Regenerate rode the last *assistant* message — the standing question offered no way back but a no-op edit & resend. `regenerate()` already handles the shape (the backward scan lands on the standing user, the truncate is a no-op, the dispatch re-rolls) — only the affordance was missing: the button belongs to the thread's state, not the message's role.
+  - **Done when:** the regen button rides the last message of any role; a standing question offers it and clicking it re-rolls through the wire; webcheck red-first (the standing-user row, the button click re-rolls); design.md §4.8.
+  - **deps:** 4.21
+  - **✓ 2026-12-26** — `web/app.js`: the `!isUser` gate is gone — regen renders on the last message of any role. webcheck: the standing-user row after an answer-group delete, plus the functional click through a stubbed wire (the thread's question gets its answer back) — red 3/106, 106/106 after; 78 Rust tests. design.md §4.8 (Actions + Regenerate) + the record.
+
 - [x] **4.4 · packaging & release** *(GitHub Actions deferred — the last open piece)*
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.

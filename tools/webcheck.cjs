@@ -558,6 +558,16 @@ async function main() {
     afterAsst === turnBefore - 3,
     `${turnBefore} → ${afterAsst}`,
   );
+  // The thread now ends on the question — the answer is gone. Regen rides
+  // the last message of *any* role (§4.8): a standing question offers the
+  // re-roll. The button used to live on the assistant alone, so a deleted
+  // answer left no way back but a no-op edit & resend.
+  const standingUser = d.querySelector(".msg-user");
+  check(
+    "regen rides the last message of any role",
+    !!standingUser && acts(standingUser).includes("regen"),
+    standingUser ? acts(standingUser) : "(no user msg)",
+  );
   check(
     "no orphaned tool chip survives",
     w.eval("document.querySelectorAll('.tool-chip').length") === 0,
@@ -764,6 +774,7 @@ async function main() {
   // never renders — the chip is the only place a failure can show).
   w.TextDecoder = w.TextDecoder || require("util").TextDecoder;
   w.TextEncoder = w.TextEncoder || require("util").TextEncoder;
+  w.eval("window.__realFetch = window.fetch;");
   w.eval(`(() => {
     const enc = new TextEncoder();
     const evs = [
@@ -819,11 +830,61 @@ async function main() {
   check("every chip shows the failure", loopState.chips === 8, String(loopState.chips));
   check("the chip names the error", /404/.test(loopState.chipTitle), loopState.chipTitle);
   // Clean up: the test thread goes, the active one comes back, and the wire
-  // stub goes with it (a later section should not inherit a stubbed fetch).
+  // stub goes with it (a later section should not inherit a stubbed fetch —
+  // and the restore must not recurse through the stub it replaces).
   w.eval(`(() => {
     state.threads = state.threads.filter((x) => x.id !== "loop-story");
     state.activeId = state.threads[0].id;
-    window.fetch = (u, o) => fetch(new URL(u, ${JSON.stringify(TARGET)}), o);
+    window.fetch = (u, o) => window.__realFetch(new URL(u, ${JSON.stringify(TARGET)}), o);
+    renderChat();
+  })()`);
+
+  // Regen follows a deleted answer (§4.8, 4.23): the thread ends on the
+  // question — the answer is gone — and the re-roll button rides the last
+  // message of any role. Click it through the stubbed wire: the question
+  // gets its answer back.
+  w.eval(`(() => {
+    const enc = new TextEncoder();
+    const chunks = [
+      "data: " + JSON.stringify({ choices: [{ index: 0, delta: { content: "re-rolled" } }] }) + "\\n\\n",
+      "data: " + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) + "\\n\\n",
+      "data: [DONE]\\n\\n",
+    ];
+    let i = 0;
+    window.fetch = (u, o) => {
+      const url = String(u);
+      if (url.includes("/api/chat")) {
+        return Promise.resolve({ ok: true, status: 200, body: { getReader: () => ({ read: () => (i < chunks.length
+          ? Promise.resolve({ done: false, value: enc.encode(chunks[i++]) })
+          : Promise.resolve({ done: true, value: undefined })) }) } });
+      }
+      if (url.includes("/tools")) {
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ engine: "LLAMA.CPP", source: "builtin", tools: [], plane: [], search_armed: false }) });
+      }
+      return window.__realFetch(u, o);
+    };
+    const t = { id: "regen-test", title: "regen", engine: "LLAMA.CPP", model: "AtomicChat-Qwen4-35B-A3B-Uncensored-Q8",
+                messages: [{ role: "user", content: "standing question", ts: 1 }], settings: {} };
+    state.threads.push(t);
+    state.activeId = t.id;
+    renderChat();
+  })()`);
+  const regenBtn = d.querySelector('.msg-user [data-act="regen"]');
+  check("a standing question offers Regenerate", !!regenBtn);
+  regenBtn?.click();
+  for (let i = 0; i < 100; i++) {
+    if (w.eval(`state.threads.find((x) => x.id === "regen-test").messages.some((m) => m.role === "assistant" && m.content === "re-rolled")`)) break;
+    await new Promise((r) => setTimeout(r, 30));
+  }
+  check(
+    "regen re-rolls the standing question",
+    w.eval(`state.threads.find((x) => x.id === "regen-test").messages.some((m) => m.role === "assistant" && m.content === "re-rolled")`) === true,
+    String(w.eval(`JSON.stringify(state.threads.find((x) => x.id === "regen-test").messages.map((m) => [m.role, (m.content || "").slice(0, 20)]))`)),
+  );
+  w.eval(`(() => {
+    state.threads = state.threads.filter((x) => x.id !== "regen-test");
+    state.activeId = state.threads[0].id;
+    window.fetch = window.__realFetch;
     renderChat();
   })()`);
 

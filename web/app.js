@@ -625,7 +625,12 @@ function msgHTML(m, isUser, opts) {
     acts += act("copy", "Copy");
     if (isUser) acts += act("edit", "Edit & resend");
     acts += act("delete", "Delete turn");
-    if (!isUser && opts.last) acts += act("regen", "Regenerate");
+    // Regen rides the last message of *any* role (§4.8): a thread that
+    // ends on its question — the answer deleted — offers the re-roll, and
+    // regenerate() already re-sends the last user message. The button
+    // used to live on the assistant alone, leaving a standing question
+    // no way back but a no-op edit & resend.
+    if (opts.last) acts += act("regen", "Regenerate");
     acts += `</div>`;
     parts.push(acts);
   }

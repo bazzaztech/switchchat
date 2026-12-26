@@ -430,12 +430,18 @@ Sidebar: list / new / rename / delete. The active engine+model is stored per thr
   a tool turn — and an orphaned `role:"tool"` in the history poisons the next
   request.)
 - **Actions** — one row per *message*, never per fragment: copy · edit (user) ·
-  delete · regenerate (last). Copy hands back the **full response** — thought
-  and answer as one text — because the row belongs to the message, not to
-  whatever fragment is visible. A reply stopped mid-thought (body empty,
-  reasoning not) gets the full row too; the old `content || error` gate left it
-  action-less, and copy returned an empty string.
-- **Regenerate** — re-send the last user message (drops the last assistant reply).
+  delete · regenerate (last message, any role). Copy hands back the **full
+  response** — thought and answer as one text — because the row belongs to the
+  message, not to whatever fragment is visible. A reply stopped mid-thought
+  (body empty, reasoning not) gets the full row too; the old `content || error`
+  gate left it action-less, and copy returned an empty string.
+- **Regenerate** — re-send the last user message (drops everything after it).
+  The button rides the *last message of any role*: a thread that ends on its
+  question — the answer deleted — offers the re-roll, where the old
+  assistant-only placement left a standing question no way back but a no-op
+  edit & resend. `regenerate()` already handled the shape (the backward scan
+  lands on the standing question, the truncate is a no-op) — only the
+  affordance was missing.
 - **Edit-last** — (nice-to-have) edit the last user message and resend.
 
 ### 4.9 Frontend
