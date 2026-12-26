@@ -728,6 +728,105 @@ async function main() {
   check("max_tokens stop is named", /max_tokens/.test(sse.capped || ""), String(sse.capped));
   check("empty/error reply gets no note", sse.aborted === null, String(sse.aborted));
 
+  // 6b. The tool loop tells its story (§4.10, 4.22). The loop ends four
+  // ways a user can hit — a normal finish, max_tokens, a dropped stream,
+  // the round cap — and a tool fails three ways (an is_error result, a
+  // plane error envelope, a transport failure). Each used to be able to
+  // end the chat in silence: the chip never learned the outcome, the cap
+  // never spoke, a tool_calls finish whose deltas never arrived broke the
+  // loop unremarked, and a stream that died before the first token had
+  // nothing for the note to witness. The owner: "even if either fails,
+  // the webui should be notified." First the pure half — the witnesses.
+  const note2 = w.eval(`(() => {
+    const mk = (over) => Object.assign({
+      role: "assistant", content: "", reasoning: "", thinkingOpen: false,
+      thinkingTouched: false, engine: "E", model: "M", ts: 1, timings: null,
+      toolCalls: [], finishReason: null, usage: null,
+    }, over);
+    return {
+      // a tool_calls finish with no calls: the engine asked, nothing arrived
+      noCall: truncationNote(mk({ finishReason: "tool_calls" }), true),
+      // a clean tool round (calls present, [DONE] seen): still nothing to say
+      goodRound: truncationNote(
+        mk({ finishReason: "tool_calls", toolCalls: [{ name: "web_search" }] }), true),
+      // a stream that died before the first token: the emptiest "just stops"
+      zero: truncationNote(mk({}), false),
+    };
+  })()`);
+  check("tool_calls finish with no call is named", /tool call/.test(note2.noCall || ""), String(note2.noCall));
+  check("a clean tool round stays quiet", note2.goodRound === null, String(note2.goodRound));
+  check("a zero-token drop is named", /ended early/.test(note2.zero || ""), String(note2.zero));
+
+  // The loop end to end, wire stubbed: every round streams one tool call,
+  // every execution answers is_error — the shape of a tool that keeps
+  // failing. Eight rounds later the chat must say so: the cap named on the
+  // last reply, the failure on every chip (the role:"tool" result message
+  // never renders — the chip is the only place a failure can show).
+  w.TextDecoder = w.TextDecoder || require("util").TextDecoder;
+  w.TextEncoder = w.TextEncoder || require("util").TextEncoder;
+  w.eval(`(() => {
+    const enc = new TextEncoder();
+    const evs = [
+      { choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "web_search", arguments: '{"query":"rust"}' } }] }, finish_reason: null }] },
+      { choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+    ];
+    const sseBody = () => {
+      const chunks = evs.map((e) => "data: " + JSON.stringify(e) + "\\n\\n").concat("data: [DONE]\\n\\n");
+      let i = 0;
+      return { getReader: () => ({ read: () => (i < chunks.length
+        ? Promise.resolve({ done: false, value: enc.encode(chunks[i++]) })
+        : Promise.resolve({ done: true, value: undefined })) }) };
+    };
+    window.fetch = (u) => {
+      const url = String(u);
+      if (url.includes("/tool-execute")) {
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ content: "HTTP 404", is_error: true, source: "builtin" }) });
+      }
+      if (url.includes("/tools")) {
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ engine: "E", source: "builtin", tools: [{ type: "function", function: { name: "web_search", parameters: { type: "object", properties: { query: { type: "string" } } } } }], plane: [], search_armed: true }) });
+      }
+      return Promise.resolve({ ok: true, status: 200, body: sseBody() });
+    };
+    const t = { id: "loop-story", title: "loop story", engine: "E", model: "M",
+                messages: [{ role: "user", content: "search and fetch", ts: 1 }], settings: {} };
+    state.threads.push(t);
+    state.activeId = t.id;
+    window.__loopDone = false;
+    dispatch(t).then(
+      () => { window.__loopDone = true; },
+      (e) => { window.__loopErr = String((e && e.message) || e); window.__loopDone = true; });
+  })()`);
+  for (let i = 0; i < 100 && !w.__loopDone; i++) await new Promise((r) => setTimeout(r, 30));
+  check("stubbed loop finished", w.__loopDone === true, String(w.__loopErr || "timeout"));
+  const loopState = w.eval(`(() => {
+    const t = state.threads.find((x) => x.id === "loop-story");
+    const assts = t.messages.filter((m) => m.role === "assistant");
+    const last = assts[assts.length - 1] || {};
+    const call = (last.toolCalls || [])[0] || {};
+    return {
+      rounds: assts.length,
+      capError: last.error || "",
+      callFailed: !!call.isError,
+      callError: call.error || "",
+      chips: document.querySelectorAll(".tool-chip.failed").length,
+      chipTitle: (document.querySelector(".tool-chip") || {}).title || "",
+    };
+  })()`);
+  check("the loop ran its 8 rounds", loopState.rounds === 8, String(loopState.rounds));
+  check("the round cap is named", /cap/i.test(loopState.capError), loopState.capError);
+  check("the failed call carries its outcome", loopState.callFailed && /404/.test(loopState.callError), loopState.callError);
+  check("every chip shows the failure", loopState.chips === 8, String(loopState.chips));
+  check("the chip names the error", /404/.test(loopState.chipTitle), loopState.chipTitle);
+  // Clean up: the test thread goes, the active one comes back, and the wire
+  // stub goes with it (a later section should not inherit a stubbed fetch).
+  w.eval(`(() => {
+    state.threads = state.threads.filter((x) => x.id !== "loop-story");
+    state.activeId = state.threads[0].id;
+    window.fetch = (u, o) => fetch(new URL(u, ${JSON.stringify(TARGET)}), o);
+    renderChat();
+  })()`);
+
   // 7. The inline dialog — no native popups (AGENTS convention). Rename,
   // delete-confirm and the token ask are modals: inspectable, themed,
   // Esc/Enter-aware — and the popup traps above stay empty.

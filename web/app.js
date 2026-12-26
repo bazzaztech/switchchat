@@ -547,6 +547,33 @@ function sanitizeHTML(html) {
   return doc.body.innerHTML;
 }
 
+/// One tool chip — the loop's window onto a call. The label is the name +
+/// the first string argument (generic across tools); once the call has
+/// run, the outcome rides on it: `isError`/`error`/`source` come off the
+/// execute response. A `role:"tool"` result never renders, so the chip is
+/// the only place a failure can show — without this a failed tool is
+/// visible to the model alone. The title says where it ran and, on
+/// failure, why (design §4.10: the response carries `source` so the chip
+/// can say where a tool ran).
+function toolChipInfo(c) {
+  let first = "";
+  try { first = Object.values(JSON.parse(c.arguments || "{}"))[0] ?? ""; } catch {}
+  const failed = !!c.isError;
+  const where = c.source ? ` · ${c.source}` : "";
+  const title = failed
+    ? `${c.name}${where} — failed: ${c.error || "tool failed"}`
+    : `${c.name}${where}${first ? " — " + first : ""}`;
+  const label =
+    `🔍 ${c.name}${first ? " · " + String(first).slice(0, 60) : ""}` +
+    (failed ? " · ⚠ failed" : "");
+  return { failed, title, label };
+}
+
+function toolChipHTML(c) {
+  const i = toolChipInfo(c);
+  return `<div class="tool-chip${i.failed ? " failed" : ""}" title="${esc(i.title)}">${esc(i.label)}</div>`;
+}
+
 /// One message's innards: role line, thinking block, body, error, stats,
 /// action row. Shared by the static renderer and the streaming view.
 /// `opts.static` gates the action row (the streaming view passes nothing —
@@ -577,11 +604,7 @@ function msgHTML(m, isUser, opts) {
   }
 
   if (!isUser && m.toolCalls?.length) {
-    for (const c of m.toolCalls) {
-      let first = "";
-      try { first = Object.values(JSON.parse(c.arguments || "{}"))[0] ?? ""; } catch {}
-      parts.push(`<div class="tool-chip">🔍 ${esc(c.name)}${first ? " · " + esc(String(first).slice(0, 60)) : ""}</div>`);
-    }
+    for (const c of m.toolCalls) parts.push(toolChipHTML(c));
   }
   if (isUser || m.stub) {
     parts.push(`<div class="msg-body">${esc(m.content)}</div>`);
@@ -834,8 +857,10 @@ async function dispatch(t) {
   const s = state.settings;
   const tv = await fetchTools(t.engine);
   const tools = tv.tools;
+  let rounds = 0;
+  let lastReply = null;
   try {
-    for (let round = 0; round < 8; round++) {
+    for (; rounds < 8; rounds++) {
       const reply = {
         role: "assistant", content: "", reasoning: "",
         thinkingOpen: false, thinkingTouched: false,
@@ -843,6 +868,7 @@ async function dispatch(t) {
         timings: null, toolCalls: [],
         finishReason: null, usage: null,
       };
+      lastReply = reply;
       t.messages.push(reply);
       persistThreads();
       render();
@@ -914,12 +940,32 @@ async function dispatch(t) {
               r = await fetch(exUrl, { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: exBody, signal: ctl.signal });
             }
           }
-          if (r.ok) result = await r.json();
+          if (r.ok) {
+            result = await r.json();
+          } else {
+            let why = "";
+            try { why = (await r.text()).trim(); } catch {}
+            try { why = JSON.parse(why).error || why; } catch {}
+            result = { content: why || `tool-execute failed (HTTP ${r.status})`, is_error: true };
+          }
         } catch (e) { if (e.name === "AbortError") throw e; }
+        // The outcome rides on the call — the chip is the loop's window.
+        // A role:"tool" result message never renders, so a failure the
+        // model sees and the user doesn't is a failure without a face:
+        // isError/error go on the call and the chip wears them; source
+        // says where it ran.
+        call.isError = !!result.is_error;
+        call.error = result.is_error ? result.content || "tool failed" : null;
+        call.source = result.source || null;
         t.messages.push({ role: "tool", tool_call_id: call.id, name: call.name, content: result.content, ts: Date.now() });
         persistThreads();
         render();
       }
+    }
+    // The cap is an exit like any other — say so. Eight rounds in and the
+    // last reply still asked for tools: the loop ran out, not the model.
+    if (rounds >= 8 && lastReply && lastReply.toolCalls?.length && !lastReply.error) {
+      lastReply.error = "stopped at the 8-round tool cap — the model kept asking for tools";
     }
   } catch (e) {
     if (e.name !== "AbortError" && streamMsg) streamMsg.error = String(e.message || e);
@@ -1006,20 +1052,28 @@ function handleSSEEvent(event, reply) {
 /// feeds it canned replies. `sawDone` is consumeSSE's witness that the
 /// engine itself announced `[DONE]`.
 ///
-/// - No `[DONE]` and something was generated → the connection died
-///   mid-reply (engine crash/restart, relay gone). The reader ending cleanly
-///   proves nothing; this is the "chat just stops" case made visible.
+/// - No `[DONE]` and no error already → the connection died mid-reply
+///   (engine crash/restart, relay gone) — said even when nothing was
+///   produced: a stream that dies before the first token is the same "chat
+///   just stops" with an emptier witness (the old `produced` gate kept it
+///   quiet exactly when there was least to go on).
 /// - `finish_reason: "length"` → max_tokens ate the budget (a reasoning
 ///   model can burn all of it on thinking). Say so, with the lever.
-/// - Everything else ("stop", "tool_calls", an abort that already carries
-///   reply.error) → nothing to say.
+/// - `finish_reason: "tool_calls"` with no calls → the engine ended the
+///   reply asking for a tool, but no tool call arrived in the deltas —
+///   the loop would break in silence. (A tool round that *delivered* its
+///   calls is a normal round end — nothing to say.)
+/// - Everything else ("stop", a delivered tool round, an abort that
+///   already carries reply.error) → nothing to say.
 function truncationNote(reply, sawDone) {
-  const produced = reply.content || reply.reasoning || reply.toolCalls?.length;
-  if (!sawDone && produced && !reply.error) {
+  if (!sawDone && !reply.error) {
     return "stream ended early — the engine or the connection dropped mid-reply";
   }
   if (reply.finishReason === "length") {
     return "stopped at max_tokens — raise max_tokens to let it continue";
+  }
+  if (reply.finishReason === "tool_calls" && !reply.toolCalls?.length) {
+    return "the engine asked for a tool but no tool call arrived in the stream";
   }
   return null;
 }
@@ -1097,17 +1151,18 @@ function renderStream() {
   const chips = [...streamNode.querySelectorAll(".tool-chip")];
   for (let i = 0; i < (reply.toolCalls?.length || 0); i++) {
     const c = reply.toolCalls[i];
-    let first = "";
-    try { first = Object.values(JSON.parse(c.arguments || "{}"))[0] ?? ""; } catch {}
-    const text = `🔍 ${c.name}${first ? " · " + String(first).slice(0, 60) : ""}`;
+    const info = toolChipInfo(c);
     if (!chips[i]) {
       const chip = document.createElement("div");
-      chip.className = "tool-chip";
-      chip.textContent = text;
+      chip.className = "tool-chip" + (info.failed ? " failed" : "");
+      chip.textContent = info.label;
+      chip.title = info.title;
       streamNode.insertBefore(chip, streamNode.querySelector(".msg-body") || null);
       chips.push(chip);
-    } else if (chips[i].textContent !== text) {
-      chips[i].textContent = text;
+    } else if (chips[i].textContent !== info.label) {
+      chips[i].textContent = info.label;
+      chips[i].title = info.title;
+      chips[i].className = "tool-chip" + (info.failed ? " failed" : "");
     }
   }
 

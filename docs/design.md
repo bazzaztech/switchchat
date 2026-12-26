@@ -596,12 +596,33 @@ HTTP/SSE is additive behind the same seam.
   `POST …/tool-execute` runs one call.
 - **The browser loop** in `dispatch()`: send with tools → `finish_reason:
   tool_calls` → chip → execute → append → re-send → until a normal finish
-  (iteration cap ~8; stop aborts the whole loop).
+  (iteration cap 8; stop aborts the whole loop).
+- **Every exit is witnessed.** The loop ends four ways a user can hit — a
+  normal finish, `max_tokens`, a dropped stream, the round cap — and a tool
+  fails three ways (an `is_error` result, a plane error envelope, a
+  transport failure). Each could end the chat in silence: the cap fell
+  through unannounced, a `tool_calls` finish whose deltas never arrived
+  broke the loop unremarked (and `truncationNote` explicitly spared
+  `"tool_calls"`), a stream that died before the first token had nothing
+  for the note's `produced` gate to witness, and the execute outcome never
+  reached the display at all — `{content, is_error, source}` landed in a
+  `role:"tool"` message that never renders, so a failed tool was visible
+  to the model alone (caught live: a 404 fetch, `is_error: true`, zero UI
+  trace; the chat survived only because the model retried). Now: the
+  outcome rides on the call (`isError`/`error`/`source`) and the chip wears
+  it; the cap names itself on the last reply; a `tool_calls` finish with no
+  calls is a named note; a drop with nothing produced is named too; a
+  non-OK tool-execute carries its body's error. The owner's rule: *even if
+  a tool fails, the webui is notified* — the loop knows how it ended; the
+  UI must always know too.
 - **The chip** is the thinking block's sibling: collapsible, live during the
   loop — `🔍 web_search · {query}` (label = tool name + the first string
-  argument, generic across tools). The `delta.tool_calls` accumulation lives
-  in `handleSSEEvent`'s pure half (§4.5's testability rule) — the incremental
-  shape is known, so it is node-testable without a DOM.
+  argument, generic across tools); once the call has run it wears the
+  outcome — `⚠ failed` in the label, the error in the title, the source in
+  both (the execute envelope carried `source` for exactly this). The
+  `delta.tool_calls` accumulation lives in `handleSSEEvent`'s pure half
+  (§4.5's testability rule) — the incremental shape is known, so it is
+  node-testable without a DOM.
 - **Persistence**: assistant messages carry `toolCalls`; results are
   `role:"tool"` messages keyed by `tool_call_id`; both ride the thread and
   re-send on the next turn. Regenerate drops everything after the last user
