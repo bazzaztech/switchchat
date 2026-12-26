@@ -421,6 +421,22 @@ html, body {
 }
 #composer:focus-within { border-color: var(--accent); }
 
+/* The effort knob (§4.5) — the budget dial at the moment of use, beside
+   the send button it tunes. */
+#composer-effort {
+  flex: 0 0 auto;
+  align-self: flex-end;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+#composer-effort:hover { color: var(--fg); border-color: var(--fg-dim); }
+
 #input {
   flex: 1;
   background: none;

@@ -360,6 +360,15 @@ renders in a **collapsible block above the answer**:
   overridable per thread. **As built (4.8):** the drawer has a "this thread only"
   scope — checked writes system prompt / temperature / max_tokens / effort to the
   thread's `settings` (null ⇒ global), and `dispatch` reads thread-first.
+  **At the moment of use (4.27):** the composer carries the knob — thread-scoped by
+  nature, writing the same field the drawer's scope checkbox writes (one source, no
+  drift), refreshed in `renderChat` so it follows the thread. Effort is a per-request
+  parameter — it cannot reshape a reply already streaming, so "during chat" means at
+  the moment of use: between tool rounds (a change mid-stream lands on the next round
+  — the derailment-recovery case: the thought block is the early-warning system,
+  effort is the budget dial, the two dials of the thinking story at the same
+  distance), between turns, before a re-roll. A thread without its own shows the
+  global's.
 
 ### 4.6 Stats strip
 

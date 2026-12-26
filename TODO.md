@@ -259,6 +259,12 @@
   - **deps:** 4.21
   - **✓ 2026-12-26** — `web/app.js`: the static head handler updates its node (head text + body insert/remove) — renderStream's local path, mirrored. webcheck: the scrolled-up toggle stays put both ways, the block still toggles — red 2/113, 113/113 after. design.md §4.5 + the record.
 
+- [x] **4.27 · the effort knob at the moment of use**
+  - **Do:** the owner: "do you think there is value in setting 'reasoning effort' during chat?" Yes — with an honest scope. Effort is a per-request parameter: it can't reshape a reply already streaming, so "during chat" means *at the moment of use* — between tool rounds, between turns, before a re-roll. The derailment-recovery case is the real one: the thought block is the early-warning system (§4.5), effort is the budget dial — and today the loop between them leaves the conversation: stop → gear → drawer → tick thread-scope → set → close → regenerate. The plumbing was already whole (drawer → thread settings → `paramsFor` thread-first → relay passthrough; `historyFor` drops reasoning, so no stale-thought contamination) — the affordance was the only gap.
+  - **Done when:** the composer carries the effort knob — thread-scoped, writing the field the drawer's scope checkbox writes (one source), refreshed in `renderChat`, a thread without its own showing the global's; the next request carries it; webcheck red-first; design.md §4.5.
+  - **deps:** 4.21
+  - **✓ 2026-12-26** — `web/index.html` + `web/style.css`: the knob beside send. `web/app.js`: `$effort.onchange` writes `t.settings.reasoning_effort`; `renderChat` refreshes it (thread-first, else global). webcheck: the knob reads/writes the thread, the drawer reads the same field, the next request carries it, the knob follows the thread — red 1/114, 120/120 after. design.md §4.5 + the record.
+
 - [x] **4.4 · packaging & release** *(GitHub Actions deferred — the last open piece)*
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.

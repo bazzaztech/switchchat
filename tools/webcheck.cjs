@@ -946,6 +946,83 @@ async function main() {
     renderChat();
   })()`);
 
+  // The effort knob at the moment of use (§4.5, 4.27): the composer
+  // carries the thread's reasoning effort — thread-scoped by nature, the
+  // drawer reading the same field (one source, no drift). The thought
+  // block is the early-warning system; effort is the budget dial — the
+  // two dials of the thinking story, at the same distance.
+  const $eff = () => d.getElementById("composer-effort");
+  check("the composer carries the effort knob", $eff() !== null);
+  if ($eff()) {
+    w.eval(`(() => {
+      window.__effBefore = state.settings.reasoning_effort;
+      const t = state.threads[0];
+      t.settings = { ...(t.settings || {}), reasoning_effort: "high" };
+      persistThreads();
+      renderChat();
+    })()`);
+    check("the knob reads the thread's effort", $eff().value === "high", $eff().value);
+    // A second thread without one shows the global's.
+    w.eval(`(() => {
+      state.settings.reasoning_effort = "medium";
+      persistSettings();
+      state.threads.push({ id: "knob-b", title: "knob b", engine: "E", model: "M",
+                           messages: [{ role: "user", content: "b", ts: 1 }] });
+      state.activeId = "knob-b";
+      renderChat();
+    })()`);
+    check("a thread without one shows the global", $eff().value === "medium", $eff().value);
+    // Changing the knob writes the thread's settings — and the drawer's
+    // field reads the same value.
+    $eff().value = "low";
+    $eff().dispatchEvent(new w.Event("change"));
+    check(
+      "the knob writes the thread",
+      w.eval(`state.threads.find((x) => x.id === "knob-b").settings.reasoning_effort`) === "low",
+      String(w.eval(`JSON.stringify(state.threads.find((x) => x.id === "knob-b").settings)`)),
+    );
+    w.eval("openDrawer()");
+    check("the drawer reads the same field", d.getElementById("set-effort").value === "low", d.getElementById("set-effort").value);
+    d.getElementById("drawer-close").click();
+    // And the next request carries it — the knob feeds paramsFor like
+    // any other thread setting.
+    w.eval(`(() => {
+      window.__lastBody = null;
+      window.fetch = (u, o) => {
+        const url = String(u);
+        if (url.includes("/api/chat")) {
+          window.__lastBody = o && o.body ? JSON.parse(o.body) : null;
+          return Promise.resolve({ ok: true, status: 200, body: { getReader: () => ({ read: () => Promise.resolve({ done: true, value: undefined }) }) } });
+        }
+        if (url.includes("/tools")) {
+          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ engine: "knob", source: "builtin", tools: [], plane: [], search_armed: false }) });
+        }
+        return window.__realFetch(u, o);
+      };
+      window.__knobDone = false;
+      dispatch(state.threads.find((x) => x.id === "knob-b")).then(() => { window.__knobDone = true; });
+    })()`);
+    for (let i = 0; i < 100 && !w.__knobDone; i++) await new Promise((r) => setTimeout(r, 30));
+    check(
+      "the next request carries the effort",
+      w.eval(`window.__lastBody && window.__lastBody.params && window.__lastBody.params.reasoning_effort`) === "low",
+      String(w.eval(`JSON.stringify((window.__lastBody || {}).params)`)),
+    );
+    // Back and forth: the knob follows the thread.
+    w.eval(`(() => { state.activeId = state.threads[0].id; renderChat(); })()`);
+    check("the knob follows the thread", $eff().value === "high", $eff().value);
+    // Clean up: knob-b goes, the global effort restores, the wire too.
+    w.eval(`(() => {
+      state.threads = state.threads.filter((x) => x.id !== "knob-b");
+      state.activeId = state.threads[0].id;
+      if (window.__effBefore === undefined) delete state.settings.reasoning_effort;
+      else state.settings.reasoning_effort = window.__effBefore;
+      persistSettings();
+      window.fetch = window.__realFetch;
+      renderChat();
+    })()`);
+  }
+
   // 7. The inline dialog — no native popups (AGENTS convention). Rename,
   // delete-confirm and the token ask are modals: inspectable, themed,
   // Esc/Enter-aware — and the popup traps above stay empty.

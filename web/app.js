@@ -300,6 +300,8 @@ function renderTabs() {
 function renderChat() {
   stickToBottom = true; // a fresh thread starts at the bottom
   const t = activeThread();
+  // The knob follows the thread: its own effort, else the global's.
+  $effort.value = t?.settings?.reasoning_effort ?? state.settings.reasoning_effort ?? "";
   streamNode = null;
   streamBodyNode = null;
   bodyPrev = null;
@@ -739,6 +741,21 @@ function autoScroll() {
 
 const $input = document.getElementById("input");
 const $send = document.getElementById("send");
+
+// The effort knob at the moment of use (§4.5): the thought block is the
+// early-warning system, effort is the budget dial — the two dials of the
+// thinking story, at the same distance. Thread-scoped by nature (the
+// composer belongs to this thread); the drawer reads the same field —
+// one source, no drift. The value refreshes in renderChat, so it follows
+// the thread like everything else; a change mid-stream lands on the next
+// request, which is exactly the derailment-recovery case.
+const $effort = document.getElementById("composer-effort");
+$effort.onchange = () => {
+  const t = activeThread();
+  if (!t) return;
+  t.settings = { ...(t.settings || {}), reasoning_effort: $effort.value };
+  persistThreads();
+};
 
 let streamCtl = null; // AbortController while a stream is live
 let streamMsg = null; // the live assistant message object
