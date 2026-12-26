@@ -16,6 +16,7 @@ const THREADS_KEY = "switchchat.threads";
 const SETTINGS_KEY = "switchchat.settings";
 const ACTIVE_KEY = "switchchat.active";
 const TABS_KEY = "switchchat.tabs"; // open tab ids, in open order
+const MEMORIES_KEY = "switchchat.memories"; // the library (4.28)
 
 function loadJSON(key, fallback) {
   try {
@@ -44,6 +45,14 @@ const state = {
   activeId: localStorage.getItem(ACTIVE_KEY) || null,
   openTabs: loadJSON(TABS_KEY, []),
 };
+
+/// The memory library — reusable context, kept in the browser like threads
+/// and settings (§4.11). A memory is `{id, title, content, ts, updated}`.
+let memories = loadJSON(MEMORIES_KEY, []);
+
+function persistMemories() {
+  localStorage.setItem(MEMORIES_KEY, JSON.stringify(memories));
+}
 
 function persistThreads() {
   localStorage.setItem(THREADS_KEY, JSON.stringify(state.threads));
@@ -782,7 +791,12 @@ async function send() {
     return; // cold/registry/unknown/no-selection — load it on purpose
   }
   const t = ensureSession(); // typing from a cold browser just works
-  t.messages.push({ role: "user", content: text, ts: Date.now() });
+  // The attached memories bake in here — each becomes a `[memory: title]`
+  // block at the head of the text, part of the message from send on: tool
+  // rounds, follow-ups and regenerate all carry it, because it *is* the
+  // message now. The block is the record — no separate chip, no pointer;
+  // editing the library later affects future attachments, not this one.
+  t.messages.push({ role: "user", content: bakeMemories(text), ts: Date.now() });
   if (t.title === "New chat") {
     t.title = text.slice(0, 48) + (text.length > 48 ? "…" : "");
   }
@@ -2063,6 +2077,10 @@ document.addEventListener("keydown", (e) => {
       settleDialog(dialogInput ? null : false);
       return;
     }
+    if (!$memories.hidden) {
+      $memories.hidden = true;
+      return;
+    }
     if (!$settings.hidden) {
       $settings.hidden = true;
       return;
@@ -2154,11 +2172,171 @@ document.getElementById("import-file").addEventListener("change", (e) => {
 document.getElementById("sidebar-toggle").onclick = () =>
   document.getElementById("sidebar").classList.toggle("open");
 
+// ── memories (§4.11) ──────────────────────────────────────────────────────
+//
+// The library lives in its own drawer (the icon beside the cog): a pair of
+// boxes per memory — title input, resizable content textarea — save on
+// change like every drawer field; "+ new" adds a pair, ✕ removes one.
+//
+// Attaching happens in the composer: the selector lists every memory by
+// title (none by default); picking one drops a chip above the composer —
+// the paste chip's sibling — and resets to none, so a second pick attaches
+// a second memory. At send, `bakeMemories` turns the attached set into
+// `[memory: title]` blocks at the head of the message text and clears the
+// chips: the memory is part of the message from then on, riding every
+// resend. There is no message-side chip on purpose — the block *is* the
+// record: listed as memory with its text, you know what it was when it was
+// sent, and a later edit of the library can't rewrite history.
+
+const $memories = document.getElementById("memories-overlay");
+const $memoriesList = document.getElementById("memories-list");
+const $memorySelect = document.getElementById("memory-select");
+const $memoryChips = document.getElementById("memory-chips");
+
+/// The ids attached to the next message, in chip order.
+let memoryAttached = [];
+
+function renderMemories() {
+  $memoriesList.textContent = "";
+  for (const m of memories) {
+    const row = document.createElement("div");
+    row.className = "memory-row";
+
+    const title = document.createElement("input");
+    title.type = "text";
+    title.className = "memory-title";
+    title.placeholder = "title";
+    title.value = m.title;
+    title.oninput = () => {
+      m.title = title.value;
+      m.updated = Date.now();
+      persistMemories();
+      refreshMemorySelect(); // the selector lists titles — it follows
+    };
+
+    const body = document.createElement("textarea");
+    body.className = "memory-content";
+    body.rows = 4;
+    body.placeholder = "the memory…";
+    body.value = m.content;
+    body.oninput = () => {
+      m.content = body.value;
+      m.updated = Date.now();
+      persistMemories();
+    };
+
+    const del = document.createElement("button");
+    del.className = "icon-btn memory-del";
+    del.title = "Delete";
+    del.textContent = "✕";
+    del.onclick = () => {
+      memories = memories.filter((x) => x.id !== m.id);
+      memoryAttached = memoryAttached.filter((id) => id !== m.id);
+      persistMemories();
+      renderMemories();
+      refreshMemorySelect();
+      renderMemoryChips();
+    };
+
+    row.append(title, body, del);
+    $memoriesList.append(row);
+  }
+}
+
+document.getElementById("memories-btn").onclick = () => {
+  if ($memories.hidden) {
+    renderMemories();
+    $memories.hidden = false;
+  } else {
+    $memories.hidden = true;
+  }
+};
+document.getElementById("memories-close").onclick = () => {
+  $memories.hidden = true;
+};
+$memories.onclick = (e) => {
+  if (e.target === $memories) $memories.hidden = true;
+};
+
+document.getElementById("memory-new").onclick = () => {
+  memories.push({ id: uuid(), title: "", content: "", ts: Date.now(), updated: Date.now() });
+  persistMemories();
+  renderMemories();
+  refreshMemorySelect();
+  const rows = $memoriesList.querySelectorAll(".memory-row");
+  rows[rows.length - 1]?.querySelector(".memory-title")?.focus();
+};
+
+/// The composer selector: every memory by title, none by default. Picking
+/// one attaches it and resets — the chip above the composer is the linked
+/// state; the selector is the menu.
+function refreshMemorySelect() {
+  const cur = $memorySelect.value;
+  $memorySelect.textContent = "";
+  const none = document.createElement("option");
+  none.value = "";
+  none.textContent = "＋ memory…";
+  $memorySelect.append(none);
+  for (const m of memories) {
+    const o = document.createElement("option");
+    o.value = m.id;
+    o.textContent = m.title || "(untitled)";
+    $memorySelect.append(o);
+  }
+  $memorySelect.value = [...$memorySelect.options].some((o) => o.value === cur) ? cur : "";
+}
+
+$memorySelect.onchange = () => {
+  const id = $memorySelect.value;
+  if (id && !memoryAttached.includes(id)) memoryAttached.push(id);
+  $memorySelect.value = "";
+  renderMemoryChips();
+};
+
+function renderMemoryChips() {
+  $memoryChips.textContent = "";
+  for (const id of memoryAttached) {
+    const m = memories.find((x) => x.id === id);
+    if (!m) continue;
+    const chip = document.createElement("div");
+    chip.className = "memory-chip";
+    chip.title = m.content.slice(0, 200);
+    const label = document.createElement("span");
+    label.textContent = `📝 ${m.title || "(untitled)"}`;
+    const x = document.createElement("button");
+    x.title = "Remove";
+    x.textContent = "✕";
+    x.onclick = () => {
+      memoryAttached = memoryAttached.filter((i) => i !== id);
+      renderMemoryChips();
+    };
+    chip.append(label, x);
+    $memoryChips.append(chip);
+  }
+  $memoryChips.hidden = memoryAttached.length === 0;
+}
+
+/// The bake: each attached memory becomes a labelled block at the head of
+/// the message — the chips clear (reset after send: the selector is
+/// per-message intent, and the message itself is the record). Returns the
+/// message text with the blocks in front.
+function bakeMemories(text) {
+  const blocks = [];
+  for (const id of memoryAttached) {
+    const m = memories.find((x) => x.id === id);
+    if (m) blocks.push(`[memory: ${m.title || "(untitled)"}]\n${m.content}`);
+  }
+  memoryAttached = [];
+  renderMemoryChips();
+  return blocks.length ? blocks.join("\n\n") + "\n\n" + text : text;
+}
+
 // ── boot ──────────────────────────────────────────────────────────────────
 
 if (!activeThread() && state.threads.length) {
   state.activeId = state.threads[0].id;
 }
+refreshMemorySelect();
 render();
 fetchCatalog();
 

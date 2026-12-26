@@ -12,6 +12,7 @@ plugins, no upsell.
 - Streamed reasoning in a collapsible block
 - Token/sec and draft acceptance straight from the engine's own `timings`
 - Sessions live in the browser; the API key never leaves the server
+- Memories — context you keep, attached to a message as `[memory: title]`
 - Runs on the inference server, chat from any browser on the LAN
 
 ---

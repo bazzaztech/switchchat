@@ -901,6 +901,13 @@ async function main() {
   // question — the answer is gone — and the re-roll button rides the last
   // message of any role. Click it through the stubbed wire: the question
   // gets its answer back.
+  //
+  // The send gate needs a sendable selection — but these checks are about
+  // the re-roll and the bake, not the gate (an owner decision: a cold
+  // model is loaded *on purpose*). Supply "loaded" instead of demanding a
+  // warm engine — the router idles models out, and the check shouldn't
+  // ride on that. Restored after 6c.
+  w.eval('window.__smsOrig = selectedModelState; selectedModelState = () => "loaded";');
   w.eval(`(() => {
     const enc = new TextEncoder();
     const chunks = [
@@ -1022,6 +1029,141 @@ async function main() {
       renderChat();
     })()`);
   }
+
+  // 6c. Memories (§4.11, 4.28): the library in its own drawer (the icon
+  // beside the cog), the composer selector that attaches them, and the
+  // bake — each attached memory becomes a `[memory: title]` block at the
+  // head of the message, part of its text from send on. No message-side
+  // chip: the block *is* the record.
+  check("the topbar carries the memories icon", d.getElementById("memories-btn") !== null);
+  if (d.getElementById("memories-btn")) {
+    w.eval(`(() => {
+      memories = [
+        { id: "m1", title: "server setup", content: "SSH on port 2222, host homebox.", ts: 1, updated: 1 },
+        { id: "m2", title: "conventions", content: "Tabs for indent, 4-wide.", ts: 2, updated: 2 },
+      ];
+      persistMemories();
+      refreshMemorySelect();
+    })()`);
+    // The drawer: opens from the icon, a pair of boxes per memory.
+    d.getElementById("memories-btn").click();
+    check("memories drawer opens", cs("memories-overlay") === "flex", cs("memories-overlay"));
+    check(
+      "a pair of boxes per memory",
+      d.querySelectorAll("#memories-list .memory-row").length === 2,
+      String(d.querySelectorAll("#memories-list .memory-row").length),
+    );
+    // "+ new memory" adds a pair; the title saves; ✕ removes.
+    d.getElementById("memory-new").click();
+    check(
+      "+ new adds a pair",
+      d.querySelectorAll("#memories-list .memory-row").length === 3,
+      String(d.querySelectorAll("#memories-list .memory-row").length),
+    );
+    const third = d.querySelectorAll("#memories-list .memory-row")[2];
+    third.querySelector(".memory-title").value = "third";
+    third.querySelector(".memory-title").dispatchEvent(new w.Event("input"));
+    check("the title saves to the library", w.eval(`memories[2].title`) === "third", String(w.eval(`memories[2].title`)));
+    third.querySelector(".memory-del").click();
+    check(
+      "✕ removes the pair",
+      d.querySelectorAll("#memories-list .memory-row").length === 2,
+      String(d.querySelectorAll("#memories-list .memory-row").length),
+    );
+    d.getElementById("memories-close").click();
+    check("memories drawer closes", cs("memories-overlay") === "none", cs("memories-overlay"));
+    // The selector lists the titles; picking attaches a chip and resets —
+    // the chip is the linked state, the selector is the menu.
+    const opts = [...d.getElementById("memory-select").options].map((o) => o.textContent);
+    check("the selector lists the titles", opts.includes("server setup") && opts.includes("conventions"), opts.join(","));
+    const sel = d.getElementById("memory-select");
+    sel.value = "m1";
+    sel.dispatchEvent(new w.Event("change"));
+    sel.value = "m2";
+    sel.dispatchEvent(new w.Event("change"));
+    check(
+      "picking attaches chips",
+      d.querySelectorAll("#memory-chips .memory-chip").length === 2,
+      String(d.querySelectorAll("#memory-chips .memory-chip").length),
+    );
+    check("the selector resets to none", sel.value === "", sel.value);
+    // Send: the blocks bake into the message text, the chips clear, the
+    // request carries them. A thread with a resolvable selection so the
+    // send gate passes.
+    w.eval(`(() => {
+      const enc = new TextEncoder();
+      window.__lastBody = null;
+      window.fetch = (u, o) => {
+        const url = String(u);
+        if (url.includes("/api/chat")) {
+          window.__lastBody = o && o.body ? JSON.parse(o.body) : null;
+          const evs = [
+            "data: " + JSON.stringify({ choices: [{ index: 0, delta: { content: "port 2222" } }] }) + "\\n\\n",
+            "data: " + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }) + "\\n\\n",
+            "data: [DONE]\\n\\n",
+          ];
+          let i = 0;
+          return Promise.resolve({ ok: true, status: 200, body: { getReader: () => ({ read: () => (i < evs.length ? Promise.resolve({ done: false, value: enc.encode(evs[i++]) }) : Promise.resolve({ done: true, value: undefined })) }) } });
+        }
+        if (url.includes("/tools")) {
+          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ engine: "LLAMA.CPP", source: "builtin", tools: [], plane: [], search_armed: false }) });
+        }
+        return window.__realFetch(u, o);
+      };
+      const t = state.threads[0];
+      t.engine = "LLAMA.CPP";
+      t.model = "AtomicChat-Qwen4-35B-A3B-Uncensored-Q8";
+      t.messages = [{ role: "user", content: "old question", ts: 1 }];
+      state.activeId = t.id;
+      renderChat();
+    })()`);
+    d.getElementById("input").value = "what port?";
+    w.eval("send()");
+    for (let i = 0; i < 100; i++) {
+      if (w.eval(`state.threads[0].messages.some((m) => m.role === "assistant")`)) break;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    const baked = "[memory: server setup]\nSSH on port 2222, host homebox.\n\n[memory: conventions]\nTabs for indent, 4-wide.\n\nwhat port?";
+    check(
+      "the blocks bake into the message",
+      w.eval(`state.threads[0].messages[1].content`) === baked,
+      String(w.eval(`JSON.stringify(state.threads[0].messages[1].content)`)),
+    );
+    check(
+      "the chips clear after send",
+      d.querySelectorAll("#memory-chips .memory-chip").length === 0,
+      String(d.querySelectorAll("#memory-chips .memory-chip").length),
+    );
+    check(
+      "the request carried the block",
+      w.eval(`(window.__lastBody.messages.at(-1).content || "").includes("[memory: server setup]")`) === true,
+      String(w.eval(`JSON.stringify((window.__lastBody.messages.at(-1) || {}).content)`)),
+    );
+    // A follow-up with no attachment: the block rides the history — it *is*
+    // the message now (the Option-B promise: refer to it later as
+    // "memory: server setup" and it's right there).
+    d.getElementById("input").value = "and the host?";
+    w.eval("send()");
+    for (let i = 0; i < 100; i++) {
+      if (w.eval(`state.threads[0].messages.filter((m) => m.role === "assistant").length`) >= 2) break;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    check(
+      "a follow-up still carries it",
+      w.eval(`window.__lastBody.messages.some((m) => (m.content || "").includes("[memory: server setup]"))`) === true,
+    );
+    // Clean up: the library and the wire go.
+    w.eval(`(() => {
+      memories = [];
+      persistMemories();
+      memoryAttached = [];
+      refreshMemorySelect();
+      renderMemoryChips();
+      window.fetch = window.__realFetch;
+      renderChat();
+    })()`);
+  }
+  w.eval("selectedModelState = window.__smsOrig;");
 
   // 7. The inline dialog — no native popups (AGENTS convention). Rename,
   // delete-confirm and the token ask are modals: inspectable, themed,

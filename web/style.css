@@ -423,7 +423,8 @@ html, body {
 
 /* The effort knob (§4.5) — the budget dial at the moment of use, beside
    the send button it tunes. */
-#composer-effort {
+#composer-effort,
+#memory-select {
   flex: 0 0 auto;
   align-self: flex-end;
   background: transparent;
@@ -435,7 +436,8 @@ html, body {
   padding: 5px 8px;
   cursor: pointer;
 }
-#composer-effort:hover { color: var(--fg); border-color: var(--fg-dim); }
+#composer-effort:hover,
+#memory-select:hover { color: var(--fg); border-color: var(--fg-dim); }
 
 #input {
   flex: 1;
@@ -472,7 +474,8 @@ html, body {
 }
 /* ── settings modal (3.5 → 4.5) ────────────────────────── */
 
-#settings-overlay {
+#settings-overlay,
+#memories-overlay {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.45);
@@ -482,7 +485,8 @@ html, body {
   justify-content: center;
 }
 
-#drawer {
+#drawer,
+#memories-drawer {
   /* A large centered modal: the engine cards get real room — a full model
      id + state + action buttons on one line, no ellipsis. 94vw keeps narrow
      windows usable; the body scrolls when the engine list outgrows 88vh. */
@@ -649,6 +653,7 @@ html, body {
 #gate-overlay[hidden],
 #dialog-overlay[hidden],
 #settings-overlay[hidden],
+#memories-overlay[hidden],
 #switch-status[hidden] {
   display: none;
 }
@@ -851,6 +856,89 @@ html, body {
   cursor: pointer;
   padding: 0;
 }
+
+/* ── memories (§4.11) ───────────────────────────────────── */
+
+/* The library: a pair of boxes per memory — title input, resizable
+   content textarea — save on change like every drawer field. */
+.memory-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.memory-row:first-child { padding-top: 0; }
+.memory-title {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13.5px;
+  padding: 7px 10px;
+}
+.memory-content {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13.5px;
+  padding: 7px 10px;
+  resize: vertical; /* the owner's call: a resizable textarea */
+  min-height: 72px;
+}
+.memory-title:focus,
+.memory-content:focus { border-color: var(--accent); outline: none; }
+.memory-del {
+  align-self: flex-end;
+  font-size: 12px;
+}
+.memory-new {
+  margin-top: 12px;
+  background: none;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 12px;
+  width: 100%;
+  cursor: pointer;
+}
+.memory-new:hover { color: var(--fg); border-color: var(--fg-dim); }
+
+/* The attached set — chips above the composer, the paste chip's sibling:
+   the control, not the curtain. Each chip is one attached memory. */
+#memory-chips {
+  width: 100%;
+  max-width: 70rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 6px 6px;
+}
+.memory-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg-dim);
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 6px 3px 10px;
+}
+.memory-chip button {
+  background: none;
+  border: none;
+  color: var(--fg-dim);
+  font: inherit;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.memory-chip button:hover { color: var(--danger); }
 
 /* ── tool chip (§4.10) ──────────────────────────────────── */
 

@@ -658,6 +658,61 @@ HTTP/SSE is additive behind the same seam.
 
 ---
 
+### 4.11 Memories
+
+**As built (4.28):** `web/app.js` — the library (`switchchat.memories`),
+its drawer, the composer selector + chips, and the bake in `send()`.
+Frontend only: no server, no relay, no new endpoint.
+
+Reusable context the **user** keeps — server setup, project conventions, a
+name: things worth saying again. Not engine memory, not recall; a library
+kept in the browser like threads and settings, *attached* to a message when
+it's wanted. The honest first tier of memory: the user decides what rides,
+when — a future auto-recall would slot into the same seam the way an MCP host
+slotted into the Executor seam (explicit now, magic later, same pipe).
+
+**The library** — its own drawer, the icon beside the cog: memories are
+content, not settings, and the settings drawer stays lean. A **pair of boxes**
+per memory — a title input and a **resizable** content textarea — save on
+change like every drawer field; "+ new memory" adds a pair, ✕ removes one.
+`{id, title, content, ts, updated}` under `switchchat.memories`.
+
+**Attach** — a selector in the composer lists every memory by title, none by
+default. Picking one drops a chip above the composer — the paste chip's
+sibling, the control not the curtain — and resets to none, so a second pick
+attaches a second memory. The chip is the linked state; the selector is the
+menu.
+
+**The bake** — at send, each attached memory becomes a `[memory: title]`
+block at the head of the message text, and the chips clear. The memory **is
+part of the message from then on**: it rides every resend — tool rounds,
+follow-ups, regenerate — because it *is* the message now, and it can be
+referred to later by its label ("memory: my server setup" — right there in
+the history). No `memories` field, no `historyFor` change, no message-side
+chip: the block *is* the record — listed as memory with its text, you know
+what it was when it was sent.
+
+**Snapshot, not pointer** — the block carries the memory's text as it was at
+attach. Editing the library affects *future* attachments; sent messages keep
+what they carried. A pointer (id, resolved at dispatch) would let one edit
+rewrite every chat that ever linked it — history would stop being truth.
+
+**Reset after send** — the selector is per-message intent; the resting state
+is none. The message itself is the record of what rode.
+
+- **Data**: `switchchat.memories` — `[{id, title, content, ts, updated}]`.
+- **Drawer**: `#memories-overlay` — the settings overlay's sibling, same
+  vocabulary (backdrop/✕/Esc close; Esc closes it before the settings drawer
+  — it stacks above).
+- **Composer**: `#memory-select` + `#memory-chips` (the paste chip's
+  neighborhood).
+- **The bake** lives in `send()` — `bakeMemories(text)` — the only
+  dispatch-side change; `historyFor` is untouched (content is content).
+- **Empty library**: the selector shows only its none option; the drawer an
+  empty list and the "+ new" button.
+
+---
+
 ## 5. API surface
 
 ### 5.1 switchchat's own endpoints

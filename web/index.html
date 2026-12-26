@@ -34,6 +34,7 @@
           <button id="sidebar-toggle" class="icon-btn" title="Sessions">☰</button>
           <span id="topbar-title">switchchat</span>
           <div id="picker"></div>
+          <button id="memories-btn" class="icon-btn" title="Memories">📝</button>
           <button id="gear" class="icon-btn" title="Settings">⚙</button>
         </header>
 
@@ -42,8 +43,12 @@
         <div id="chat">
           <div id="messages"></div>
           <div id="composer-wrap">
+            <div id="memory-chips" hidden></div>
             <div id="composer">
               <textarea id="input" rows="1" placeholder="Message…"></textarea>
+              <select id="memory-select" title="attach a memory to this message">
+                <option value="">＋ memory…</option>
+              </select>
               <select id="composer-effort" title="reasoning effort — this thread">
                 <option value="">default</option>
                 <option value="low">low</option>
@@ -121,6 +126,29 @@
           <code>switchchat tui</code> and <code>ctl</code> — one operation at
           a time; the status bar counts elapsed.
         </p>
+        </div>
+      </aside>
+    </div>
+
+    <!-- memories drawer (4.28): the library — a pair of boxes per memory,
+         add/edit/delete. Attach from the composer; each rides the message
+         as a [memory: title] block, part of its text from send on. -->
+    <div id="memories-overlay" hidden>
+      <aside id="memories-drawer">
+        <div class="drawer-head">
+          <span>memories</span>
+          <button id="memories-close" class="icon-btn" title="Close">✕</button>
+        </div>
+        <div class="drawer-body">
+          <div id="memories-list"></div>
+          <button id="memory-new" class="memory-new">＋ new memory</button>
+          <p class="drawer-note">
+            Reusable context, kept in the browser. Attach memories from the
+            composer — each becomes a <code>[memory: title]</code> block at the
+            head of the message, part of its text from then on: tool rounds,
+            follow-ups and regenerate all carry it. Editing here affects
+            future attachments; sent messages keep what they carried.
+          </p>
         </div>
       </aside>
     </div>
