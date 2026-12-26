@@ -1036,6 +1036,16 @@ async function main() {
   // head of the message, part of its text from send on. No message-side
   // chip: the block *is* the record.
   check("the topbar carries the memories icon", d.getElementById("memories-btn") !== null);
+  // The bar's icon language is monochrome text glyphs (☰ ✕ ＋ ◐ ⚙) — the
+  // icon must speak it. 📝 was a color emoji, the only one in the bar;
+  // ✎ (U+270E) has no emoji variant, so it always renders in the font
+  // color. The chips keep their emoji vocabulary (🔍 📎 📝) — a different
+  // neighborhood, internally consistent.
+  check(
+    "the memories icon speaks the topbar's language",
+    (d.getElementById("memories-btn") || {}).textContent === "✎",
+    JSON.stringify((d.getElementById("memories-btn") || {}).textContent),
+  );
   if (d.getElementById("memories-btn")) {
     w.eval(`(() => {
       memories = [
