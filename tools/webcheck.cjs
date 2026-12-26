@@ -720,6 +720,43 @@ async function main() {
   w.eval(`stickToBottom = false; programmaticScroll = false; __reply.content += "\\nfifth line"; renderStream();`);
   check("no programmaticScroll flag when not scrolling", w.eval("programmaticScroll") === false, String(w.eval("programmaticScroll")));
 
+  // Collapse/expand a thought on a *static* message (§4.5, 4.26): the
+  // toggle updates that message's node — not renderChat(), which resets the
+  // pin and yanks the reader to the bottom. The owner: "when i collapse/
+  // expand a block it scrolls to the bottom." Scrolled up mid-thread, the
+  // click stays put — and the block still toggles in place.
+  w.eval(`(() => {
+    streamMsg = null; streamNode = null; streamBodyNode = null; streamThread = null;
+    const t = state.threads[0];
+    t.messages.push({ role: "assistant", content: "an answer", reasoning: "a long thought", thinkingOpen: false, thinkingTouched: false, engine: "E", model: "M", ts: 9, timings: null, toolCalls: [], finishReason: "stop", usage: null });
+    __metrics.scrollHeight = 1000; __metrics.clientHeight = 400; __metrics.scrollTop = 600;
+    stickToBottom = false;
+    renderChat();
+    __metrics.scrollTop = 100; // the reader scrolled back up after the render
+  })()`);
+  const lastHead = () => {
+    const hs = d.querySelectorAll(".msg-assistant .thinking-head");
+    return hs[hs.length - 1];
+  };
+  lastHead().click();
+  const h1 = lastHead();
+  check(
+    "the thought expands in place",
+    h1.textContent.includes("▾") &&
+      (h1.nextElementSibling || {}).className === "thinking-body" &&
+      (h1.nextElementSibling || {}).textContent === "a long thought",
+    h1.textContent,
+  );
+  check("expanding a thought doesn't scroll", w.eval("__metrics.scrollTop") === 100, String(w.eval("__metrics.scrollTop")));
+  h1.click();
+  const h2 = lastHead();
+  check(
+    "the thought collapses back",
+    h2.textContent.includes("▸") && !h2.nextElementSibling,
+    h2.textContent,
+  );
+  check("collapsing a thought doesn't scroll", w.eval("__metrics.scrollTop") === 100, String(w.eval("__metrics.scrollTop")));
+
   // 6. Stream integrity + usage (§4.6). The SSE half is pure inspection,
   // so canned events go straight through: finish_reason and usage must be
   // captured, the stats line must render `ctx`, and truncationNote must

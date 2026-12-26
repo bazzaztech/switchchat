@@ -253,6 +253,12 @@
   - **deps:** 4.21
   - **✓ 2026-12-26** — `web/app.js`: `renderChat` computes the turn end (`!next || next.role === "user"`), `renderMessage` passes it, `msgHTML` gates the row on `isUser || turnEnd`. webcheck: the mid-answer round's chip-without-row, the answer's end and the question keep theirs — red 1/109, 109/109 after. design.md §4.8 (Actions) + the record.
 
+- [x] **4.26 · the toggle updates its own node**
+  - **Do:** the owner: "when i collapse/expand a block it scrolls to the bottom." The static thinking-head toggle did `renderChat()` — and renderChat is the thread-level reset: `stickToBottom = true` … `scrollBottom()`, unconditionally. Collapsing a thought on a message you're reading (scrolled up, long thread) rebuilt everything and yanked you to the bottom. The toggle is a property of one message; renderStream already updated its node locally — the static path did the whole chat.
+  - **Done when:** the static toggle flips the head text and inserts/removes the body on the message's own node — no renderChat, no scroll move; webcheck red-first (scrolled up mid-thread, expand + collapse stay put, the block still toggles); design.md §4.5.
+  - **deps:** 4.21
+  - **✓ 2026-12-26** — `web/app.js`: the static head handler updates its node (head text + body insert/remove) — renderStream's local path, mirrored. webcheck: the scrolled-up toggle stays put both ways, the block still toggles — red 2/113, 113/113 after. design.md §4.5 + the record.
+
 - [x] **4.4 · packaging & release** *(GitHub Actions deferred — the last open piece)*
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.

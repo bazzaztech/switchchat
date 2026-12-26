@@ -350,7 +350,11 @@ renders in a **collapsible block above the answer**:
   (`◦ thought · 1.2k tokens`), one click to re-expand.
 - **After completion** — collapsed by default; **persisted** in the thread (old
   messages keep their thinking). (Cap stored thinking per message if localStorage
-  gets fat — a later concern.)
+  gets fat — a later concern.) The toggle updates the message's **own node** —
+  never a full re-render: `renderChat()` resets the pin and yanks the reader to
+  the bottom, and a toggle is a property of one message (the static path did
+  rebuild until 4.26 — "when i collapse/expand a block it scrolls to the
+  bottom").
 - **Effort knob** — a settings-drawer control (`reasoning_effort`: none/low/…/max)
   sent per request; Splash honours it, others may ignore. Placement: global default,
   overridable per thread. **As built (4.8):** the drawer has a "this thread only"

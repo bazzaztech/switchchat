@@ -396,7 +396,22 @@ function renderMessage(m, isLast, i, turnEnd) {
     head.onclick = () => {
       m.thinkingOpen = !m.thinkingOpen;
       persistThreads();
-      renderChat();
+      // Update this message's node — not renderChat(): a full rebuild
+      // resets the pin and yanks the reader to the bottom, and the toggle
+      // is a property of one message. renderStream already does exactly
+      // this locally for the live one (§4.5).
+      head.textContent = `◦ thought · ${estTokens(m.reasoning)} tokens ${m.thinkingOpen ? "▾" : "▸"}`;
+      let body = wrap.querySelector(".thinking-body");
+      if (m.thinkingOpen) {
+        if (!body) {
+          body = document.createElement("div");
+          body.className = "thinking-body";
+          head.after(body);
+        }
+        body.textContent = m.reasoning;
+      } else if (body) {
+        body.remove();
+      }
     };
   }
   return wrap;
