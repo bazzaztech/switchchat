@@ -64,7 +64,9 @@ enum Mode {
     Chunked,
     /// Fixed length: pass at most N bytes.
     Length(usize),
-    /// Until EOF.
+    /// Until EOF — the close-delimited framing (no chunked, no
+    /// content-length; Splash's SSE). EOF *is* the terminator here: every
+    /// completed stream ends this way.
     Eof,
 }
 
@@ -275,7 +277,8 @@ fn chat_inner(cfg: &Config, out: &mut TcpStream, body: &[u8]) {
     // Never swallow a pump end silently again — a dead stream with no
     // log line is how the chunked-header bug hid in production, and how an
     // engine dying mid-reply used to leave zero trace. Clean ends (zero
-    // chunk, length done) stay quiet; the browser leaving is normal abort.
+    // chunk, length done, close-delimited EOF) stay quiet; the browser
+    // leaving is normal abort.
     match pump(&mut reader, out, mode, &mut alive) {
         Ok(PumpEnd::UpstreamEof) => {
             eprintln!(
@@ -292,7 +295,10 @@ fn chat_inner(cfg: &Config, out: &mut TcpStream, body: &[u8]) {
 /// the browser sees a clean `done` and has to detect the truncation itself.
 #[derive(Debug, PartialEq)]
 enum PumpEnd {
-    /// Proper end: zero-size chunk, or the fixed length was delivered.
+    /// Proper end: zero-size chunk, the fixed length was delivered, or the
+    /// close-delimited stream reached its natural end (EOF *is* the
+    /// terminator in Eof mode — the browser's `[DONE]` witness is what
+    /// separates a clean end from a real truncation).
     Clean,
     /// The upstream socket EOF'd mid-stream — engine died, crashed, or
     /// restarted under us. The reply is short; nothing else says so.
@@ -370,7 +376,18 @@ fn pump(
         }
         let take = want.min(buf.len());
         match reader.read(&mut buf[..take]) {
-            Ok(0) => return Ok(PumpEnd::UpstreamEof), // EOF mid-stream
+            Ok(0) => {
+                // EOF. Chunked/length modes promise a terminator (zero
+                // chunk / delivered length) — EOF without it is the engine
+                // dying mid-reply, and the log line earns its keep. Eof
+                // mode (close-delimited — Splash's SSE) *is* terminated by
+                // EOF: every completed stream ends this way, and calling
+                // each one "truncated?" was the console's steady lie.
+                return Ok(match mode {
+                    Mode::Eof => PumpEnd::Clean,
+                    _ => PumpEnd::UpstreamEof,
+                });
+            }
             Ok(n) => {
                 sent += n;
                 out.write_all(&buf[..n])?;
@@ -396,4 +413,69 @@ fn fail(out: &mut TcpStream, status: &str, body: &str) {
         body.len()
     );
     let _ = out.flush();
+}
+
+// ── tests ─────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// One framing's pump end: a listener writes `body` (head + bytes, the
+    /// mock's shape), then closes; the client pumps with `mode`.
+    fn pump_end(mode: Mode, body: &[u8]) -> PumpEnd {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let writer = {
+            let body = body.to_vec();
+            std::thread::spawn(move || {
+                let (s, _) = listener.accept().unwrap();
+                let mut s = s;
+                let _ = s.write_all(&body);
+                let _ = s.flush();
+            })
+        };
+        let up = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut down = up.try_clone().unwrap();
+        let mut reader = BufReader::new(up.try_clone().unwrap());
+        // Consume the head the way chat_inner does — the pump starts at
+        // the body, not the request's twin.
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap() == 0 || line.trim_end().is_empty() {
+                break;
+            }
+        }
+        let end = pump(&mut reader, &mut down, mode, &mut || true).unwrap();
+        writer.join().unwrap();
+        end
+    }
+
+    #[test]
+    fn a_close_delimited_stream_ends_clean() {
+        // Splash's framing: no chunked, no content-length, Connection:
+        // close — EOF *is* the terminator. Every completed stream ended
+        // this way, and the pump called each one "truncated?" — the
+        // console's steady SPLASH lie (the mock's default framing is the
+        // same shape, so the line fired under cargo test too).
+        let body = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                     Connection: close\r\n\r\ndata: {\"x\":1}\n\ndata: [DONE]\n\n";
+        assert_eq!(pump_end(Mode::Eof, body), PumpEnd::Clean);
+    }
+
+    #[test]
+    fn a_chunked_stream_with_its_terminator_ends_clean() {
+        let body = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\
+                     5\r\nhello\r\n0\r\n\r\n";
+        assert_eq!(pump_end(Mode::Chunked, body), PumpEnd::Clean);
+    }
+
+    #[test]
+    fn a_chunked_stream_without_its_terminator_is_a_truncation() {
+        // The engine died under a live reply: a chunk, then EOF — no zero
+        // chunk. The one end that earns the log line.
+        let body = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n";
+        assert_eq!(pump_end(Mode::Chunked, body), PumpEnd::UpstreamEof);
+    }
 }

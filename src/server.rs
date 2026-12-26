@@ -867,10 +867,12 @@ mod tests {
 
     /// The engine dies mid-reply: head + deltas, then the socket closes with
     /// no terminator — no final chunk, no `[DONE]`. The relay ferries what
-    /// arrived and leaves (the pump saw an EOF mid-frame — the one end that
-    /// earns a log line). From the browser's side the reader simply ends:
-    /// the only signal is the *missing* finish_reason, which is why the
-    /// frontend tracks it (§4.6 stream integrity).
+    /// arrived and leaves. (The pump saw an EOF — in chunked framing that
+    /// earns the log line; this mock is close-delimited, where EOF is the
+    /// terminator shape, so the *browser's* missing `[DONE]` is the witness.)
+    /// From the browser's side the reader simply ends: the only signal is
+    /// the *missing* finish_reason, which is why the frontend tracks it
+    /// (§4.6 stream integrity).
     #[test]
     fn chat_survives_an_engine_that_dies_mid_stream() {
         let mock = MockEngine::start(MockConfig {

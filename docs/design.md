@@ -381,7 +381,8 @@ marked "stream ended early", one that ended `"length"` is marked "stopped at
 max_tokens". (A user abort throws `AbortError` past the check — a stop is a
 statement, not a mystery.) The relay tells the same story server-side: the pump
 returns *why* it ended, and an upstream EOF mid-frame — the one end that isn't
-clean, a length-done, or the browser leaving — earns a log line. The relay
+clean (a zero chunk, a length delivered, a close-delimited stream's natural
+EOF), or the browser leaving — earns a log line. The relay
 injects nothing; the missing `finish_reason` is the whole signal.
 
 ### 4.7 Sessions (localStorage)
@@ -752,8 +753,10 @@ POST /api/chat:
 - **No re-serialization.** Forward the original bytes; parse only to inspect, never
   to rebuild.
 - **Ends are witnessed, not silent.** The pump returns *why* it stopped: a clean
-  end (zero chunk / length delivered), the browser leaving (a normal abort), or
-  an **upstream EOF mid-frame** — the engine dying under a live reply. Only the
+  end (zero chunk / length delivered / a close-delimited stream's natural EOF —
+  Splash's SSE carries no chunked and no content-length, so EOF *is* its
+  terminator), the browser leaving (a normal abort), or an **upstream EOF
+  mid-frame** — the engine dying under a live reply. Only the
   last earns a log line. The relay still injects nothing: bytes pass untouched,
   and the *browser* detects the truncation from the missing `finish_reason`
   (§4.6 stream integrity). `stream_options` rides the same passthrough as tools

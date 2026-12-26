@@ -241,6 +241,12 @@
   - **deps:** 4.21
   - **✓ 2026-12-26** — `web/app.js`: the `!isUser` gate is gone — regen renders on the last message of any role. webcheck: the standing-user row after an answer-group delete, plus the functional click through a stubbed wire (the thread's question gets its answer back) — red 3/106, 106/106 after; 78 Rust tests. design.md §4.8 (Actions + Regenerate) + the record.
 
+- [x] **4.24 · the pump stops calling every Splash stream truncated**
+  - **Do:** the console, repeatedly: `relay pump (SPLASH): upstream closed mid-stream — reply truncated?` — on chats that completed fine. Splash's SSE is close-delimited (`Connection: close`, no chunked, no content-length — verified on the wire) → `Mode::Eof` — and the pump labeled *any* upstream EOF `UpstreamEof`, so every completed close-delimited stream logged "truncated?". llama.cpp chunk-encodes (zero chunk → Clean → quiet), which is why only SPLASH spoke. The mock's default framing is the same close-delimited shape — the line had been firing under `cargo test` too, hidden in the noise, which is how it hid in production. The browser's `[DONE]` is the real witness (a real truncation shows the note); the pump end is the operator's hint — and in Eof mode EOF *is* the terminator shape.
+  - **Done when:** Eof-mode EOF ends Clean (quiet); chunked/length EOF without a terminator still logs; pump unit tests pin all three framings (red-first on the close-delimited one); design §4.6/§6 + the record.
+  - **deps:** 2.3
+  - **✓ 2026-12-26** — `src/relay.rs`: the payload EOF branches on the framing — `Mode::Eof` ⇒ `Clean`, chunked/length ⇒ `UpstreamEof`; `Mode`/`PumpEnd` docs updated. 3 pump unit tests (head consumed as `chat_inner` does — the pump starts at the body): close-delimited clean, chunked+zero chunk, chunked cut. Red 1/3, 3/3 after; 81 Rust tests. Live: a SPLASH chat through the new binary answers with `[DONE]` and a silent console. design.md §4.6/§6 + the record.
+
 - [x] **4.4 · packaging & release** *(GitHub Actions deferred — the last open piece)*
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.
