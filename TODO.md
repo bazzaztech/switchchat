@@ -277,6 +277,12 @@
   - **deps:** 4.28
   - **✓ 2026-12-26** — `web/app.js`: `P` (18 paths) + `icon(name, size)` + `ICONS` rebuilt; iconButton / session actions / tab close / picker refresh+check / refresh-row / tool chips (lead + fail suffix) / msg-error / paste chip / memory chip / send button all build from the family; boot fills the `data-icon` placeholders. `web/index.html`: the twelve static buttons become placeholders. `web/style.css`: `.icon-btn`/`#send`/`.memory-new` flex-centered; the inline-alignment rule for chips/errors. webcheck 6d + the bookmark check — red 7/141, 141/141 after; 81 Rust tests. design.md §4.12 + the record.
 
+- [x] **4.30 · the model row copies its name**
+  - **Do:** the owner: "in the model selector is it possible to add a small copy icon that copies the model name?" Yes — every piece already existed: the row's hover-action vocabulary (`.session-actions`), the copy/check flash ("the flash IS the feedback — no toast"), `copyText`/`legacyCopy`, and §4.12's copy icon. The model id is the name that rides the request and the name engines announce by — the thing worth pasting elsewhere.
+  - **Done when:** every model row carries a hover-revealed copy icon; clicking copies the id, flashes the check, and doesn't also pick the model (stopPropagation); webcheck red-first — the first time the picker *panel* is driven; design.md §4.1.
+  - **deps:** 4.29
+  - **✓ 2026-12-26** — `web/app.js` (pickerPanel): the copy button on every row (up or down — the name is the name), `stopPropagation`, the 1.2s flash. `web/style.css`: `.pmodel-copy` hover-revealed, pinned right (`margin-left: auto`). webcheck: the panel opened, the row's copy clicked — flash + panel-stays-open — red 1/142, 144/144 after. design.md §4.1 + the record.
+
 - [x] **4.4 · packaging & release** *(GitHub Actions deferred — the last open piece)*
   - **Do:** Makefile (VERSION, cross-compile matrix), `dist/` (launchd plist, start script), `install.sh`; the **systemctl adapter** behind the same `Cmd` seam for `service.systemd` (until 4.13's honest error, a systemd-only engine's start/stop said "no launchd label"); GitHub Actions on `v*` tags (later).
   - **Done when:** `make release` builds darwin/linux; the launchd job runs `switchchat serve`; a tagged release builds; `service.systemd` engines start/stop.

@@ -369,6 +369,29 @@ async function main() {
   check("session renders in the sidebar", d.querySelectorAll(".session").length === 1);
   check("composer present", d.getElementById("input") !== null);
   check("picker button present", d.querySelector(".picker-btn") !== null);
+  // The model rows carry a copy icon (4.30) — the model id, the name that
+  // rides the request. Hover-revealed; the flash IS the feedback; copying
+  // must not also pick (stopPropagation — the panel stays open, the
+  // selection untouched). The first time the panel itself is driven.
+  d.querySelector(".picker-btn").click(); // open the panel
+  const prow = d.querySelector(".pmodel");
+  const pcopy = prow && prow.querySelector(".pmodel-copy");
+  check("the model row carries a copy icon", !!pcopy);
+  if (pcopy) {
+    pcopy.click();
+    check(
+      "copy flashes a check",
+      pcopy.innerHTML.includes("M20 6"),
+      pcopy.innerHTML.slice(0, 40),
+    );
+    check(
+      "copying doesn't pick the model",
+      d.querySelector(".picker-panel") !== null,
+      "the panel closed — the click reached the row",
+    );
+    await new Promise((r) => setTimeout(r, 1300)); // the flash reverts
+  }
+  d.querySelector(".picker-btn").click(); // close the panel
   check(
     "favicon link present",
     !!d.querySelector('link[rel="icon"][href*="favicon.png"]'),

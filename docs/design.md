@@ -251,7 +251,10 @@ the paths tried and the one-line recipe instead of a bare IO error.
 
 The picker is a **grouped list**, one group per engine, in `engines.json` order.
 Each engine group header shows a status dot (`● up` / `○ down`) and, for the router,
-slot usage. Each model row shows a state dot and name.
+slot usage. Each model row shows a state dot and name — and a **copy icon**
+(hover-revealed, §4.12's family) that copies the model id, the name that
+rides the request; the flash is the feedback, and `stopPropagation` keeps a
+copy from also being a pick (4.30).
 
 **Selection is inert.** Picking a model only sets the *active selection* (the target
 for the next send). It starts nothing, loads nothing. The only things that act are

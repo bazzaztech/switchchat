@@ -1607,6 +1607,21 @@ function pickerPanel() {
         check.innerHTML = icon("check", 12);
         row.append(check);
       }
+      // Copy the model id — the name that rides the request, the name the
+      // engine announces by. Hover-revealed like the session actions; the
+      // flash IS the feedback (no toast); stopPropagation so copying a
+      // name doesn't also pick the model.
+      const copy = document.createElement("button");
+      copy.className = "icon-btn pmodel-copy";
+      copy.title = "Copy model name";
+      copy.innerHTML = icon("copy", 12);
+      copy.onclick = (ev) => {
+        ev.stopPropagation();
+        copyText(m.id);
+        copy.innerHTML = icon("check", 12);
+        setTimeout(() => (copy.innerHTML = icon("copy", 12)), 1200);
+      };
+      row.append(copy);
       // Registry rows gate even on a stopped engine (§4.3: "Start SPLASH
       // with X?"); everything else needs the engine up.
       if (e.up || m.registry_key) {

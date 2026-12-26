@@ -227,6 +227,15 @@ html, body {
 }
 .pmodel-check { color: var(--accent); }
 
+/* The model row's copy — hover-revealed like the session actions, the
+   flash IS the feedback; pinned to the row's right edge. */
+.pmodel-copy {
+  display: none;
+  margin-left: auto;
+  padding: 2px 4px;
+}
+.pmodel:hover .pmodel-copy { display: inline-flex; }
+
 .dot {
   width: 8px;
   height: 8px;
